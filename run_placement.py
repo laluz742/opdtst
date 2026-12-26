@@ -143,13 +143,15 @@ def normalize_room_type(raw: str) -> str:
 
 def classify_fixture_keyword(name: str) -> Optional[str]:
     s = name.lower()
+    if re.search(r"waschmaschine|wama|washing", s):
+        return "washing_machine"
     if re.search(r"wanne|badewanne|bathtub|tub", s):
         return "bathtub"
     if re.search(r"dusch|shower", s):
         return "shower"
     if re.search(r"waschtisch|waschbecken|lavabo|basin|vanity|sink", s):
         return "vanity"
-    if re.search(r"küch|kuech|kitchen|herd|spüle|spuele|zeile", s):
+    if re.search(r"küch|kuech|kitchen|herd|spüle|spuele|zeile|konzeptküche", s):
         return "kitchen"
     if re.search(r"bett|bed", s):
         return "bed"
@@ -168,7 +170,21 @@ def classify_fixture_keyword(name: str) -> Optional[str]:
     return None
 
 
-def classify_wall_type(wall: Any, psets: Dict[str, Dict[str, Any]]) -> str:
+def is_ignored_non_room_wall(wall: Any) -> bool:
+    """Filter out decorative/roof/insulation/cladding walls (e.g. Archicad Attika, Profilierung, MiWo)."""
+    wtype = ifc_elem.get_type(wall)
+    text = " ".join([
+        safe_str(wall.Name),
+        safe_str(getattr(wall, "ObjectType", "")),
+        safe_str(wtype.Name) if wtype else "",
+    ]).lower()
+    return bool(re.search(
+        r"attika|wandprofilierung|dämmung\s*miwo|daemmung\s*miwo|prio\s*niedrig\s*50|niedrige\s*priorit|lichtschacht",
+        text,
+    ))
+
+
+def classify_wall_type(wall: Any, psets: Dict[str, Dict[str, Any]], thickness: float = 0.15) -> str:
     wc = psets.get("Pset_WallCommon", {})
     if wc.get("IsExternal") is True:
         return "aussen"
@@ -182,16 +198,18 @@ def classify_wall_type(wall: Any, psets: Dict[str, Dict[str, Any]]) -> str:
         safe_str(wc.get("FireRating", "")),
     ]).lower()
 
-    if re.search(r"außen|aussen|fassade|external|aw\b", text):
+    if re.search(r"außen|aussen|fassade|external|^wa_|wa_opd|wdvs", text):
         return "aussen"
-    if re.search(r"wohnungstrenn|trennwand|wtw|trh|treppenhaus|schall|f90|rei90|brandwand", text):
+    if re.search(r"wohnungstrenn|trennwand|wtw|trh|treppenhaus|schall|f90|rei90|brandwand|wi_03_ks|wi_05_stb|wu-beton|stahlbeton", text):
+        return "trennwand"
+    if wc.get("LoadBearing") is True and thickness >= 0.20:
         return "trennwand"
     return "innen"
 
 
 def extract_wall_2d_segment(wall: Any, unit_scale: float) -> Optional[WallSeg]:
     """Extract 2D centerline (p1, p2) from wall ObjectPlacement + Axis/Body representation."""
-    if not getattr(wall, "ObjectPlacement", None):
+    if not getattr(wall, "ObjectPlacement", None) or is_ignored_non_room_wall(wall):
         return None
     mat = ifc_place.get_local_placement(wall.ObjectPlacement)
     ox = float(mat[0][3]) * unit_scale
@@ -221,7 +239,7 @@ def extract_wall_2d_segment(wall: Any, unit_scale: float) -> Optional[WallSeg]:
                             return WallSeg(
                                 guid=wall.GlobalId,
                                 name=safe_str(wall.Name),
-                                wall_type=classify_wall_type(wall, psets),
+                                wall_type=classify_wall_type(wall, psets, thickness),
                                 p1=(x1, y1),
                                 p2=(x2, y2),
                                 length=ln,
@@ -260,7 +278,7 @@ def extract_wall_2d_segment(wall: Any, unit_scale: float) -> Optional[WallSeg]:
     return WallSeg(
         guid=wall.GlobalId,
         name=safe_str(wall.Name),
-        wall_type=classify_wall_type(wall, psets),
+        wall_type=classify_wall_type(wall, psets, thickness),
         p1=(ox, oy),
         p2=(ox + ux * length, oy + uy * length),
         length=length,
@@ -306,18 +324,80 @@ def extract_space_polygon(space: Any, unit_scale: float) -> Optional[Polygon]:
     return None
 
 
+def _collect_dxf_recursive(
+    entities: Any,
+    doc: Any,
+    parent_matrix: Any,
+    scale: float,
+    fixtures: List[FixtureObj],
+    room_stamps: List[Tuple[str, float, float]],
+    depth: int = 0,
+    max_depth: int = 6,
+) -> None:
+    from ezdxf.math import Vec3
+
+    default_dims = {
+        "bed": (2.0, 1.8), "wardrobe": (1.6, 0.6), "tv": (1.4, 0.45),
+        "sofa": (2.1, 0.9), "dining_table": (1.6, 0.9), "desk": (1.4, 0.7),
+        "bathtub": (1.7, 0.75), "shower": (0.9, 0.9), "vanity": (0.7, 0.5),
+        "kitchen": (2.4, 0.6), "wc": (0.45, 0.6), "washing_machine": (0.65, 0.65),
+    }
+
+    for ent in entities:
+        dt = ent.dxftype()
+        layer = safe_str(getattr(ent.dxf, "layer", ""))
+        if dt == "INSERT":
+            bname = safe_str(ent.dxf.name)
+            try:
+                world_m = ent.matrix44() * parent_matrix
+                pt = parent_matrix.transform(Vec3(ent.dxf.insert))
+            except Exception:
+                world_m = parent_matrix
+                pt = Vec3(0, 0, 0)
+
+            kind = classify_fixture_keyword(f"{bname} {layer}")
+            if kind:
+                dw, dh = default_dims.get(kind, (0.8, 0.6))
+                fixtures.append(FixtureObj(
+                    source="dxf", kind=kind, name=bname,
+                    x=float(pt.x) * scale, y=float(pt.y) * scale, w=dw, h=dh
+                ))
+            elif depth < max_depth and bname in doc.blocks:
+                blk = doc.blocks.get(bname)
+                if blk is not None:
+                    sub_ents = list(blk)
+                    if any(e.dxftype() in ("INSERT", "TEXT", "MTEXT") for e in sub_ents):
+                        _collect_dxf_recursive(sub_ents, doc, world_m, scale, fixtures, room_stamps, depth + 1, max_depth)
+        elif dt in ("TEXT", "MTEXT"):
+            try:
+                raw = ent.plain_text() if dt == "MTEXT" else ent.dxf.text
+                txt = re.sub(r"\s+", " ", safe_str(raw))
+                if txt and re.search(r"wohn|küch|kuech|schlaf|kind|bad|wc|flur|diele|abstell|hwr|balkon|loggia|zimmer", txt, re.I):
+                    pt = parent_matrix.transform(Vec3(ent.dxf.insert))
+                    room_stamps.append((txt, float(pt.x) * scale, float(pt.y) * scale))
+            except Exception:
+                pass
+
+
 def load_dxf_enrichment(dxf_dir: Optional[Path], dxf_scale_override: Optional[float] = None) -> Tuple[List[FixtureObj], List[Tuple[str, float, float]]]:
-    """Read furniture INSERT blocks and room TEXT/MTEXT stamps from DXF files."""
+    """Read furniture INSERT blocks and room TEXT/MTEXT stamps from DXF files (including nested blocks)."""
     if not dxf_dir or not dxf_dir.exists():
         return [], []
 
     import ezdxf
+    from ezdxf.math import Matrix44
 
     fixtures: List[FixtureObj] = []
     room_stamps: List[Tuple[str, float, float]] = []
     unit_to_m = {4: 0.001, 5: 0.01, 6: 1.0}
 
-    for fpath in sorted(dxf_dir.glob("*.dxf")) + sorted(dxf_dir.glob("*.DXF")):
+    seen = {}
+    for p in dxf_dir.iterdir():
+        if p.is_file() and p.suffix.lower() == ".dxf":
+            seen[str(p.resolve()).lower()] = p
+    dxf_files = sorted(seen.values(), key=lambda p: p.name.lower())
+
+    for fpath in dxf_files:
         try:
             doc = ezdxf.readfile(str(fpath))
             msp = doc.modelspace()
@@ -326,32 +406,7 @@ def load_dxf_enrichment(dxf_dir: Optional[Path], dxf_scale_override: Optional[fl
             continue
 
         scale = dxf_scale_override if dxf_scale_override else unit_to_m.get(doc.header.get("$INSUNITS", 6), 1.0)
-        for ent in msp:
-            dt = ent.dxftype()
-            layer = safe_str(getattr(ent.dxf, "layer", ""))
-            if dt == "INSERT":
-                bname = safe_str(ent.dxf.name)
-                kind = classify_fixture_keyword(f"{bname} {layer}")
-                if kind:
-                    pt = ent.dxf.insert
-                    # Approximate footprint defaults in meters
-                    default_dims = {
-                        "bed": (2.0, 1.8), "wardrobe": (1.6, 0.6), "tv": (1.4, 0.45),
-                        "sofa": (2.1, 0.9), "dining_table": (1.6, 0.9), "desk": (1.4, 0.7),
-                        "bathtub": (1.7, 0.75), "shower": (0.9, 0.9), "vanity": (0.7, 0.5),
-                        "kitchen": (2.4, 0.6), "wc": (0.45, 0.6),
-                    }
-                    dw, dh = default_dims.get(kind, (0.8, 0.6))
-                    fixtures.append(FixtureObj(
-                        source="dxf", kind=kind, name=bname,
-                        x=float(pt.x) * scale, y=float(pt.y) * scale, w=dw, h=dh
-                    ))
-            elif dt in ("TEXT", "MTEXT"):
-                raw = ent.plain_text() if dt == "MTEXT" else ent.dxf.text
-                txt = re.sub(r"\s+", " ", safe_str(raw))
-                if txt and re.search(r"wohn|küch|kuech|schlaf|kind|bad|wc|flur|diele|abstell|hwr|balkon|loggia", txt, re.I):
-                    pt = ent.dxf.insert
-                    room_stamps.append((txt, float(pt.x) * scale, float(pt.y) * scale))
+        _collect_dxf_recursive(list(msp), doc, Matrix44(), scale, fixtures, room_stamps, 0, 6)
 
     return fixtures, room_stamps
 
@@ -883,6 +938,18 @@ def main() -> None:
                         width *= 0.001
                     op_type = safe_str(getattr(el, "OperationType", ""))
                     sill_h = max(0.0, oz - elev_m) if el.is_a("IfcWindow") else 0.0
+                    if el.is_a("IfcWindow"):
+                        wpsets = ifc_elem.get_psets(el, psets_only=True) or {}
+                        for props in wpsets.values():
+                            for pk, pv in props.items():
+                                if re.search(r"br[üu]stung\s*fertig|sillheight", pk, re.I) and isinstance(pv, (int, float)):
+                                    val = float(pv)
+                                    if val > 50.0:
+                                        val *= 0.001
+                                    elif val > 5.0:
+                                        val *= 0.01
+                                    sill_h = max(0.0, val)
+                                    break
                     openings.append(Opening(
                         guid=el.GlobalId, kind="door" if el.is_a("IfcDoor") else "window",
                         x=ox, y=oy, width=width, sill_height=sill_h, operation_type=op_type
@@ -912,15 +979,27 @@ def main() -> None:
                         ))
 
         if not rooms and walls:
-            # Reconstruct room polygons from wall centerlines + match DXF room stamps
+            # Reconstruct room polygons from wall centerlines + match DXF room stamps (or infer from IFC fixtures)
             wall_lines = [LineString([w.p1, w.p2]) for w in walls]
             for idx, poly in enumerate(polygonize(wall_lines)):
                 if poly.area < 1.2 or poly.area > 120.0:
                     continue
                 matched_stamp = next((txt for txt, sx, sy in dxf_stamps if poly.contains(Point(sx, sy))), None)
-                rname = matched_stamp or f"Raum_{idx + 1}"
+                if matched_stamp:
+                    rname = matched_stamp
+                    rtype = normalize_room_type(rname)
+                else:
+                    in_fix = [f.kind for f in ifc_fixtures if poly.buffer(0.25).contains(Point(f.x, f.y))]
+                    if "bathtub" in in_fix or "shower" in in_fix or "vanity" in in_fix:
+                        rname, rtype = f"Bad_{idx + 1}", "bad"
+                    elif "kitchen" in in_fix:
+                        rname, rtype = f"Kueche_Wohnen_{idx + 1}", "kueche"
+                    elif "washing_machine" in in_fix:
+                        rname, rtype = f"HWR_{idx + 1}", "abstell"
+                    else:
+                        rname, rtype = f"Raum_{idx + 1}", "wohnen"
                 rooms.append(RoomZone(
-                    room_id=f"POLY-{idx + 1}", raw_name=rname, room_type=normalize_room_type(rname),
+                    room_id=f"POLY-{idx + 1}", raw_name=rname, room_type=rtype,
                     storey_name=sname, building_name=bname, elevation_m=elev_m, polygon=poly
                 ))
 

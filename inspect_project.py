@@ -233,11 +233,89 @@ def inspect_ifc(ifc_path: Path, max_samples: int = 8) -> Dict[str, Any]:
     }
 
 
+def _walk_dxf_entities(
+    entities: Any,
+    doc: Any,
+    parent_matrix: Any,
+    layer_counts: collections.Counter,
+    block_counts: collections.Counter,
+    room_text_samples: List[Dict[str, Any]],
+    bbox: Dict[str, float],
+    depth: int = 0,
+    max_depth: int = 6,
+) -> None:
+    from ezdxf.math import Matrix44, Vec3
+
+    for ent in entities:
+        dxftype = ent.dxftype()
+        layer = safe_str(getattr(ent.dxf, "layer", ""))
+        layer_counts[layer] += 1
+
+        if dxftype == "INSERT":
+            bname = safe_str(ent.dxf.name)
+            block_counts[f"{bname} [Layer: {layer}]"] += 1
+            try:
+                local_m = ent.matrix44()
+                world_m = local_m * parent_matrix
+                pt = parent_matrix.transform(Vec3(ent.dxf.insert))
+                if not (abs(pt.x) < 1e-6 and abs(pt.y) < 1e-6 and depth == 0):
+                    bbox["min_x"] = min(bbox["min_x"], float(pt.x))
+                    bbox["max_x"] = max(bbox["max_x"], float(pt.x))
+                    bbox["min_y"] = min(bbox["min_y"], float(pt.y))
+                    bbox["max_y"] = max(bbox["max_y"], float(pt.y))
+            except Exception:
+                world_m = parent_matrix
+
+            # Recurse into container/floorplan blocks (avoid infinite loops)
+            if depth < max_depth and bname in doc.blocks:
+                blk = doc.blocks.get(bname)
+                if blk is not None:
+                    # Only recurse if block contains nested INSERTs or TEXT/MTEXT (container block)
+                    sub_ents = list(blk)
+                    has_nested = any(e.dxftype() in ("INSERT", "TEXT", "MTEXT") for e in sub_ents)
+                    if has_nested:
+                        _walk_dxf_entities(
+                            sub_ents, doc, world_m,
+                            layer_counts, block_counts, room_text_samples, bbox,
+                            depth=depth + 1, max_depth=max_depth,
+                        )
+        elif dxftype in ("TEXT", "MTEXT"):
+            try:
+                raw = ent.plain_text() if dxftype == "MTEXT" else ent.dxf.text
+                txt = re.sub(r"\s+", " ", safe_str(raw))
+                pt = parent_matrix.transform(Vec3(ent.dxf.insert))
+                bbox["min_x"] = min(bbox["min_x"], float(pt.x))
+                bbox["max_x"] = max(bbox["max_x"], float(pt.x))
+                bbox["min_y"] = min(bbox["min_y"], float(pt.y))
+                bbox["max_y"] = max(bbox["max_y"], float(pt.y))
+                if txt and len(room_text_samples) < 40:
+                    if re.search(r"wohn|küch|kuech|schlaf|kind|bad|wc|flur|diele|abstell|hwr|balkon|loggia|we\s*\d|zimmer|m²|m2", txt, re.I):
+                        room_text_samples.append({
+                            "text": txt[:80],
+                            "layer": layer,
+                            "x": round(float(pt.x), 2),
+                            "y": round(float(pt.y), 2),
+                        })
+            except Exception:
+                pass
+
+
 def inspect_dxf_dir(dxf_dir: Path, max_files: int = 12) -> Dict[str, Any]:
     import ezdxf
+    from ezdxf.math import Matrix44
 
-    dxf_files = sorted(dxf_dir.glob("*.dxf")) + sorted(dxf_dir.glob("*.DXF"))
-    dwg_files = sorted(dxf_dir.glob("*.dwg")) + sorted(dxf_dir.glob("*.DWG"))
+    # Case-insensitive deduplication (important on Windows!)
+    seen_dxf = {}
+    for p in dxf_dir.iterdir():
+        if p.is_file() and p.suffix.lower() == ".dxf":
+            seen_dxf[str(p.resolve()).lower()] = p
+    dxf_files = sorted(seen_dxf.values(), key=lambda p: p.name.lower())
+
+    seen_dwg = {}
+    for p in dxf_dir.iterdir():
+        if p.is_file() and p.suffix.lower() == ".dwg":
+            seen_dwg[str(p.resolve()).lower()] = p
+    dwg_files = sorted(seen_dwg.values(), key=lambda p: p.name.lower())
 
     result: Dict[str, Any] = {
         "directory": str(dxf_dir),
@@ -251,8 +329,11 @@ def inspect_dxf_dir(dxf_dir: Path, max_files: int = 12) -> Dict[str, Any]:
         "files": [],
     }
 
+    unit_map = {0: "unitless", 1: "in", 2: "ft", 4: "mm", 5: "cm", 6: "m"}
+    unit_to_m = {4: 0.001, 5: 0.01, 6: 1.0}
+
     for fpath in dxf_files[:max_files]:
-        print(f"[DXF] Analysiere {fpath.name} ...")
+        print(f"[DXF] Analysiere {fpath.name} (inkl. verschachtelter Bloecke) ...")
         try:
             doc = ezdxf.readfile(str(fpath))
             msp = doc.modelspace()
@@ -261,53 +342,29 @@ def inspect_dxf_dir(dxf_dir: Path, max_files: int = 12) -> Dict[str, Any]:
             continue
 
         insunits = doc.header.get("$INSUNITS", 0)
-        unit_map = {0: "unitless", 1: "in", 2: "ft", 4: "mm", 5: "cm", 6: "m"}
-
-        layer_counts = collections.Counter()
-        block_counts = collections.Counter()
+        scale_m = unit_to_m.get(insunits, 1.0)
+        layer_counts: collections.Counter = collections.Counter()
+        block_counts: collections.Counter = collections.Counter()
         room_text_samples: List[Dict[str, Any]] = []
         bbox = {"min_x": math.inf, "max_x": -math.inf, "min_y": math.inf, "max_y": -math.inf}
 
-        for ent in msp:
-            dxftype = ent.dxftype()
-            layer = safe_str(getattr(ent.dxf, "layer", ""))
-            layer_counts[layer] += 1
+        _walk_dxf_entities(
+            list(msp), doc, Matrix44(),
+            layer_counts, block_counts, room_text_samples, bbox,
+            depth=0, max_depth=6,
+        )
 
-            if dxftype == "INSERT":
-                bname = safe_str(ent.dxf.name)
-                block_counts[f"{bname} [Layer: {layer}]"] += 1
-                try:
-                    pt = ent.dxf.insert
-                    bbox["min_x"] = min(bbox["min_x"], float(pt.x))
-                    bbox["max_x"] = max(bbox["max_x"], float(pt.x))
-                    bbox["min_y"] = min(bbox["min_y"], float(pt.y))
-                    bbox["max_y"] = max(bbox["max_y"], float(pt.y))
-                except Exception:
-                    pass
-            elif dxftype in ("TEXT", "MTEXT") and len(room_text_samples) < 25:
-                try:
-                    raw = ent.plain_text() if dxftype == "MTEXT" else ent.dxf.text
-                    txt = re.sub(r"\s+", " ", safe_str(raw))
-                    if txt and re.search(r"wohn|küch|kuech|schlaf|kind|bad|wc|flur|diele|abstell|balkon|loggia|we\s*\d|m²|m2", txt, re.I):
-                        pt = ent.dxf.insert
-                        room_text_samples.append({
-                            "text": txt[:80],
-                            "layer": layer,
-                            "x": round(float(pt.x), 2),
-                            "y": round(float(pt.y), 2),
-                        })
-                except Exception:
-                    pass
-
-        clean_bbox = None if math.isinf(bbox["min_x"]) else {k: round(v, 2) for k, v in bbox.items()}
+        clean_bbox_raw = None if math.isinf(bbox["min_x"]) else {k: round(v, 2) for k, v in bbox.items()}
+        clean_bbox_m = None if clean_bbox_raw is None else {k: round(v * scale_m, 2) for k, v in clean_bbox_raw.items()}
         result["files"].append({
             "file_name": fpath.name,
             "insunits_code": insunits,
             "insunits_name": unit_map.get(insunits, str(insunits)),
-            "top_layers": layer_counts.most_common(30),
-            "top_blocks_furniture_symbols": block_counts.most_common(40),
+            "top_layers": layer_counts.most_common(40),
+            "top_blocks_furniture_symbols": block_counts.most_common(50),
             "sample_room_texts": room_text_samples,
-            "insert_bbox_raw_units": clean_bbox,
+            "bbox_raw_units": clean_bbox_raw,
+            "bbox_meters": clean_bbox_m,
         })
 
     return result
@@ -315,19 +372,24 @@ def inspect_dxf_dir(dxf_dir: Path, max_files: int = 12) -> Dict[str, Any]:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Lokale IFC + DXF Modell-Diagnose (< 50 KB JSON)")
-    parser.add_argument("--ifc", required=True, type=Path, help="Pfad zur Architektur-IFC (auch 500 MB+)")
+    parser.add_argument("--ifc", type=Path, default=None, help="Pfad zur Architektur-IFC (auch 500 MB+)")
     parser.add_argument("--dxf-dir", type=Path, default=None, help="Optional: Ordner mit DXF-Grundrissen")
     parser.add_argument("--out", type=Path, default=Path("project_diagnostics.json"), help="Ausgabepfad fuer Diagnose-JSON")
     args = parser.parse_args()
 
-    if not args.ifc.exists():
-        print(f"Fehler: IFC-Datei nicht gefunden: {args.ifc}", file=sys.stderr)
+    if not args.ifc and not args.dxf_dir:
+        print("Fehler: Mindestens --ifc oder --dxf-dir muss angegeben werden.", file=sys.stderr)
         sys.exit(1)
 
     report: Dict[str, Any] = {
         "tool": "wohnungsbau_tga_cli/inspect_project.py",
-        "ifc": inspect_ifc(args.ifc),
     }
+
+    if args.ifc:
+        if not args.ifc.exists():
+            print(f"Fehler: IFC-Datei nicht gefunden: {args.ifc}", file=sys.stderr)
+            sys.exit(1)
+        report["ifc"] = inspect_ifc(args.ifc)
 
     if args.dxf_dir and args.dxf_dir.exists():
         report["dxf"] = inspect_dxf_dir(args.dxf_dir)
