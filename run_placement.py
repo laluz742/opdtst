@@ -62,6 +62,8 @@ class Opening:
     width: float
     sill_height: float = 0.0
     z_base: float = 0.0
+    ux: float = 1.0
+    uy: float = 0.0
     operation_type: str = ""
     host_wall_guid: Optional[str] = None
 
@@ -738,11 +740,24 @@ def place_devices_for_room(
         if door_wall:
             w, seg_line, nx, ny = door_wall
             proj = seg_line.project(Point(door.x, door.y))
-            # Pick side based on OperationType (LEFT vs RIGHT), fallback to side with more wall
-            prefer_minus = "right" in door.operation_type.lower()
+            # True world-space lock-side direction from IFC door local X-axis + OperationType
+            # IFC4: SINGLE_SWING_LEFT -> hinge at -X, lock at +X; SINGLE_SWING_RIGHT -> hinge at +X, lock at -X
+            c0, c1 = seg_line.coords[0], seg_line.coords[-1]
+            s_dx, s_dy = c1[0] - c0[0], c1[1] - c0[1]
+            s_ln = max(math.hypot(s_dx, s_dy), 1e-6)
+            s_ux, s_uy = s_dx / s_ln, s_dy / s_ln
+
+            op_low = door.operation_type.lower()
+            lock_sign = -1.0 if "right" in op_low else 1.0
+            lock_wx, lock_wy = door.ux * lock_sign, door.uy * lock_sign
+            prefer_plus = (lock_wx * s_ux + lock_wy * s_uy) >= 0.0
+
             cand_minus = proj - door.width * 0.5 - 0.18
             cand_plus = proj + door.width * 0.5 + 0.18
-            t_sw = cand_minus if (prefer_minus and cand_minus > 0.14) else (cand_plus if cand_plus < seg_line.length - 0.14 else max(0.14, cand_minus))
+            if prefer_plus:
+                t_sw = cand_plus if cand_plus < seg_line.length - 0.14 else max(0.14, cand_minus)
+            else:
+                t_sw = cand_minus if cand_minus > 0.14 else min(seg_line.length - 0.14, cand_plus)
             pt = seg_line.interpolate(t_sw)
             if is_in_wet_zone(pt.x, pt.y):
                 conflicts.append({
@@ -1219,9 +1234,18 @@ def main() -> None:
                     m = ifc_place.get_local_placement(el.ObjectPlacement)
                     ox, oy = float(m[0][3]) * unit_scale, float(m[1][3]) * unit_scale
                     oz = float(m[2][3]) * unit_scale
+                    d_ux, d_uy = float(m[0][0]), float(m[1][0])
                     width = float(getattr(el, "OverallWidth", 0.9) or 0.9) * unit_scale
                     if width > 10.0:  # guard against mixed units
                         width *= 0.001
+                    # Prefer true center of relating IfcOpeningElement if available
+                    for rel_fill in getattr(el, "FillsVoids", []) or []:
+                        op_el = getattr(rel_fill, "RelatingOpeningElement", None)
+                        if op_el and getattr(op_el, "ObjectPlacement", None):
+                            om = ifc_place.get_local_placement(op_el.ObjectPlacement)
+                            ox = float(om[0][3]) * unit_scale
+                            oy = float(om[1][3]) * unit_scale
+                            break
                     op_type = safe_str(getattr(el, "OperationType", ""))
                     sill_h = max(0.0, oz - elev_m) if el.is_a("IfcWindow") else 0.0
                     if el.is_a("IfcWindow"):
@@ -1238,7 +1262,8 @@ def main() -> None:
                                     break
                     openings.append(Opening(
                         guid=el.GlobalId, kind="door" if el.is_a("IfcDoor") else "window",
-                        x=ox, y=oy, width=width, sill_height=sill_h, z_base=round(oz, 3), operation_type=op_type
+                        x=ox, y=oy, width=width, sill_height=sill_h, z_base=round(oz, 3),
+                        ux=d_ux, uy=d_uy, operation_type=op_type
                     ))
             elif el.is_a("IfcSanitaryTerminal") or el.is_a("IfcFurniture") or el.is_a("IfcFurnishingElement") or el.is_a("IfcFlowTerminal"):
                 et = ifc_elem.get_type(el)
