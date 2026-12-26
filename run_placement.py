@@ -126,7 +126,7 @@ def normalize_room_type(raw: str) -> str:
         return "kueche"
     if re.search(r"schlaf|eltern", s):
         return "schlafen"
-    if re.search(r"kind|büro|buero|arbeit|gast|zimmer\s*2", s):
+    if re.search(r"kind|büro|buero|arbeit|gast|\bzimmer\b", s):
         return "kind"
     if re.search(r"gäste-?wc|gaeste-?wc|\bwc\b", s) and "bad" not in s:
         return "wc"
@@ -324,6 +324,50 @@ def extract_space_polygon(space: Any, unit_scale: float) -> Optional[Polygon]:
     return None
 
 
+def _cluster_exploded_dxf_geoms(
+    geoms_by_group: Dict[str, List[Any]],
+) -> List[FixtureObj]:
+    """Cluster exploded 2D lines/polylines on Archicad furniture & sanitary layers into fixture bounding boxes."""
+    from shapely.ops import unary_union
+
+    out: List[FixtureObj] = []
+    for group_kind, geoms in geoms_by_group.items():
+        if not geoms:
+            continue
+        merged = unary_union([g.buffer(0.06) for g in geoms])
+        polys = list(merged.geoms) if merged.geom_type == "MultiPolygon" else ([merged] if merged.geom_type == "Polygon" else [])
+        for idx, p in enumerate(polys):
+            minx, miny, maxx, maxy = p.bounds
+            w = max(0.0, (maxx - minx) - 0.12)
+            h = max(0.0, (maxy - miny) - 0.12)
+            long_s, short_s = max(w, h), min(w, h)
+            cx, cy = (minx + maxx) * 0.5, (miny + maxy) * 0.5
+            if long_s < 0.35 or long_s > 4.5 or short_s < 0.25:
+                continue
+
+            if group_kind == "sanitary":
+                if 1.45 <= long_s <= 2.05 and 0.62 <= short_s <= 0.95:
+                    kind = "bathtub"
+                elif 0.72 <= short_s <= 1.35 and 0.72 <= long_s <= 1.45 and (long_s / max(short_s, 0.01)) < 1.35:
+                    kind = "shower"
+                elif 0.40 <= long_s <= 1.10 and 0.32 <= short_s <= 0.65:
+                    kind = "vanity"
+                else:
+                    continue
+                out.append(FixtureObj(source="dxf", kind=kind, name=f"DXF_Sanitaer_{kind}_{idx}", x=cx, y=cy, w=w, h=h))
+            elif group_kind == "furniture":
+                if 1.80 <= long_s <= 2.30 and 1.35 <= short_s <= 2.20:
+                    kind = "bed"
+                elif 0.90 <= long_s <= 3.60 and 0.42 <= short_s <= 0.75:
+                    kind = "wardrobe"
+                elif 1.10 <= long_s <= 2.40 and 0.76 <= short_s <= 1.25:
+                    kind = "dining_table"
+                else:
+                    continue
+                out.append(FixtureObj(source="dxf", kind=kind, name=f"DXF_Moebel_{kind}_{idx}", x=cx, y=cy, w=w, h=h))
+    return out
+
+
 def _collect_dxf_recursive(
     entities: Any,
     doc: Any,
@@ -331,6 +375,7 @@ def _collect_dxf_recursive(
     scale: float,
     fixtures: List[FixtureObj],
     room_stamps: List[Tuple[str, float, float]],
+    exploded_geoms: Dict[str, List[Any]],
     depth: int = 0,
     max_depth: int = 6,
 ) -> None:
@@ -346,6 +391,8 @@ def _collect_dxf_recursive(
     for ent in entities:
         dt = ent.dxftype()
         layer = safe_str(getattr(ent.dxf, "layer", ""))
+        layer_low = layer.lower()
+
         if dt == "INSERT":
             bname = safe_str(ent.dxf.name)
             try:
@@ -366,21 +413,41 @@ def _collect_dxf_recursive(
                 blk = doc.blocks.get(bname)
                 if blk is not None:
                     sub_ents = list(blk)
-                    if any(e.dxftype() in ("INSERT", "TEXT", "MTEXT") for e in sub_ents):
-                        _collect_dxf_recursive(sub_ents, doc, world_m, scale, fixtures, room_stamps, depth + 1, max_depth)
+                    if any(e.dxftype() in ("INSERT", "TEXT", "MTEXT", "LINE", "LWPOLYLINE") for e in sub_ents):
+                        _collect_dxf_recursive(sub_ents, doc, world_m, scale, fixtures, room_stamps, exploded_geoms, depth + 1, max_depth)
+
         elif dt in ("TEXT", "MTEXT"):
             try:
                 raw = ent.plain_text() if dt == "MTEXT" else ent.dxf.text
                 txt = re.sub(r"\s+", " ", safe_str(raw))
-                if txt and re.search(r"wohn|küch|kuech|schlaf|kind|bad|wc|flur|diele|abstell|hwr|balkon|loggia|zimmer", txt, re.I):
+                is_stamp_layer = "raumstempel" in layer_low or "raum" in layer_low
+                if txt and (is_stamp_layer or re.search(r"wohn|küch|kuech|schlaf|kind|bad|wc|flur|diele|abstell|hwr|balkon|loggia|terrasse|\bzimmer\b", txt, re.I)):
                     pt = parent_matrix.transform(Vec3(ent.dxf.insert))
                     room_stamps.append((txt, float(pt.x) * scale, float(pt.y) * scale))
             except Exception:
                 pass
 
+        elif dt in ("LINE", "LWPOLYLINE") and (re.search(r"moebel|möbel", layer_low) or re.search(r"sanit[äa]r", layer_low)):
+            group_key = "sanitary" if re.search(r"sanit[äa]r", layer_low) else "furniture"
+            try:
+                if dt == "LINE":
+                    p0 = parent_matrix.transform(Vec3(ent.dxf.start))
+                    p1 = parent_matrix.transform(Vec3(ent.dxf.end))
+                    if math.hypot(p1.x - p0.x, p1.y - p0.y) * scale > 0.03:
+                        exploded_geoms[group_key].append(LineString([(p0.x * scale, p0.y * scale), (p1.x * scale, p1.y * scale)]))
+                elif dt == "LWPOLYLINE":
+                    pts = [parent_matrix.transform(Vec3(x, y, 0)) for x, y, *_ in ent.get_points("xy")]
+                    if len(pts) >= 2:
+                        coords = [(p.x * scale, p.y * scale) for p in pts]
+                        if ent.closed and coords[0] != coords[-1]:
+                            coords.append(coords[0])
+                        exploded_geoms[group_key].append(LineString(coords))
+            except Exception:
+                pass
+
 
 def load_dxf_enrichment(dxf_dir: Optional[Path], dxf_scale_override: Optional[float] = None) -> Tuple[List[FixtureObj], List[Tuple[str, float, float]]]:
-    """Read furniture INSERT blocks and room TEXT/MTEXT stamps from DXF files (including nested blocks)."""
+    """Read furniture INSERT blocks, exploded furniture/sanitary layers, and room TEXT/MTEXT stamps from DXF files."""
     if not dxf_dir or not dxf_dir.exists():
         return [], []
 
@@ -389,6 +456,7 @@ def load_dxf_enrichment(dxf_dir: Optional[Path], dxf_scale_override: Optional[fl
 
     fixtures: List[FixtureObj] = []
     room_stamps: List[Tuple[str, float, float]] = []
+    exploded_geoms: Dict[str, List[Any]] = {"furniture": [], "sanitary": []}
     unit_to_m = {4: 0.001, 5: 0.01, 6: 1.0}
 
     seen = {}
@@ -406,8 +474,10 @@ def load_dxf_enrichment(dxf_dir: Optional[Path], dxf_scale_override: Optional[fl
             continue
 
         scale = dxf_scale_override if dxf_scale_override else unit_to_m.get(doc.header.get("$INSUNITS", 6), 1.0)
-        _collect_dxf_recursive(list(msp), doc, Matrix44(), scale, fixtures, room_stamps, 0, 6)
+        _collect_dxf_recursive(list(msp), doc, Matrix44(), scale, fixtures, room_stamps, exploded_geoms, 0, 6)
 
+    clustered = _cluster_exploded_dxf_geoms(exploded_geoms)
+    fixtures.extend(clustered)
     return fixtures, room_stamps
 
 
