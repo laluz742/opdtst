@@ -1,0 +1,20 @@
+# Python
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Output & lokale Projektmodelle (nicht versehentlich 500-MB-IFCs/DWGs committen)
+output/
+project_diagnostics.json
+*.ifc
+*.dwg
+*.dxf
+*.rvt
+
+# OS / IDE
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

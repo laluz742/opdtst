@@ -1,0 +1,123 @@
+{
+  "_comment": "Zuordnung der BIM-neutralen Typ-Codes auf eure buero-eigenen Revit-Familien (fuer spaetere pyRevit/Dynamo-Uebergabe).",
+  "SD_1F": {
+    "ifc_class": "IfcOutlet",
+    "revit_family": "EL_Steckdose_1fach_UP",
+    "revit_type": "Standard_16A",
+    "host_mode": "wall_hosted"
+  },
+  "SD_2F": {
+    "ifc_class": "IfcOutlet",
+    "revit_family": "EL_Steckdose_2fach_UP",
+    "revit_type": "Standard_16A",
+    "host_mode": "wall_hosted"
+  },
+  "SD_3F": {
+    "ifc_class": "IfcOutlet",
+    "revit_family": "EL_Steckdose_3fach_UP",
+    "revit_type": "Medien_16A",
+    "host_mode": "wall_hosted"
+  },
+  "SD_AP_2F": {
+    "ifc_class": "IfcOutlet",
+    "revit_family": "EL_Steckdose_2fach_UP",
+    "revit_type": "Arbeitsplatte_115",
+    "host_mode": "wall_hosted"
+  },
+  "SD_BAD_2F": {
+    "ifc_class": "IfcOutlet",
+    "revit_family": "EL_Steckdose_2fach_UP",
+    "revit_type": "Klappdeckel_IP44_FI",
+    "host_mode": "wall_hosted"
+  },
+  "SD_IP44": {
+    "ifc_class": "IfcOutlet",
+    "revit_family": "EL_Steckdose_1fach_IP44",
+    "revit_type": "Aussen_Schaltbar",
+    "host_mode": "wall_hosted"
+  },
+  "SCH_AUS": {
+    "ifc_class": "IfcSwitchingDevice",
+    "revit_family": "EL_Schalter_UP",
+    "revit_type": "Ausschalter_1fach",
+    "host_mode": "wall_hosted"
+  },
+  "SCH_WECHSEL": {
+    "ifc_class": "IfcSwitchingDevice",
+    "revit_family": "EL_Schalter_UP",
+    "revit_type": "Wechselschalter_1fach",
+    "host_mode": "wall_hosted"
+  },
+  "JT": {
+    "ifc_class": "IfcSwitchingDevice",
+    "revit_family": "EL_Jalousietaster_UP",
+    "revit_type": "Raffstore_2Wippen",
+    "host_mode": "wall_hosted"
+  },
+  "IKT_MM": {
+    "ifc_class": "IfcOutlet",
+    "revit_family": "EL_Datendose_Kombi_UP",
+    "revit_type": "2xRJ45_Koax",
+    "host_mode": "wall_hosted"
+  },
+  "DL": {
+    "ifc_class": "IfcLightFixture",
+    "revit_family": "EL_Deckenauslass",
+    "revit_type": "Standard_230V",
+    "host_mode": "ceiling_hosted"
+  },
+  "WL_BAD": {
+    "ifc_class": "IfcLightFixture",
+    "revit_family": "EL_Wandauslass",
+    "revit_type": "Spiegelleuchte_Bad",
+    "host_mode": "wall_hosted"
+  },
+  "HAD_3P": {
+    "ifc_class": "IfcOutlet",
+    "revit_family": "EL_Herdanschlussdose_UP",
+    "revit_type": "3P_400V_16A",
+    "host_mode": "wall_hosted"
+  },
+  "GSP": {
+    "ifc_class": "IfcOutlet",
+    "revit_family": "EL_Steckdose_1fach_UP",
+    "revit_type": "Einzelkreis_GSP",
+    "host_mode": "wall_hosted"
+  },
+  "KS": {
+    "ifc_class": "IfcOutlet",
+    "revit_family": "EL_Steckdose_1fach_UP",
+    "revit_type": "Einzelkreis_KS",
+    "host_mode": "wall_hosted"
+  },
+  "DAH": {
+    "ifc_class": "IfcOutlet",
+    "revit_family": "EL_Steckdose_1fach_UP",
+    "revit_type": "Dunstabzug_210",
+    "host_mode": "wall_hosted"
+  },
+  "WAMA": {
+    "ifc_class": "IfcOutlet",
+    "revit_family": "EL_Steckdose_1fach_UP",
+    "revit_type": "Einzelkreis_WaMa",
+    "host_mode": "wall_hosted"
+  },
+  "TROCKNER": {
+    "ifc_class": "IfcOutlet",
+    "revit_family": "EL_Steckdose_1fach_UP",
+    "revit_type": "Einzelkreis_Trockner",
+    "host_mode": "wall_hosted"
+  },
+  "TSA": {
+    "ifc_class": "IfcCommunicationsAppliance",
+    "revit_family": "EL_Tuersprechanlage_WE",
+    "revit_type": "Video_UP",
+    "host_mode": "wall_hosted"
+  },
+  "RWM": {
+    "ifc_class": "IfcSensor",
+    "revit_family": "EL_Rauchwarnmelder",
+    "revit_type": "DIN14676_Decke",
+    "host_mode": "ceiling_hosted"
+  }
+}

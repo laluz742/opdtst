@@ -1,0 +1,85 @@
+{
+  "project_meta": {
+    "project_name": "Wohnungsbau-Projekt",
+    "standard_class": "AW1",
+    "barrierefrei_din18040": false,
+    "jalo_taster_required": false,
+    "heights_m": {
+      "switch": 1.05,
+      "socket_general": 0.30,
+      "socket_worktop": 1.15,
+      "socket_bedside": 0.65,
+      "wall_light_bath": 1.95,
+      "intercom": 1.45
+    },
+    "corner_margin_m": 0.25,
+    "door_clearance_m": 0.22,
+    "window_block_under_sill": true,
+    "party_wall_policy": "avoid_with_acoustic_box"
+  },
+  "rooms": {
+    "wohnen": {
+      "sockets": 5,
+      "lights": 1,
+      "switches": 1,
+      "data_tv": 1,
+      "specials": []
+    },
+    "kueche": {
+      "sockets": 5,
+      "lights": 2,
+      "switches": 1,
+      "data_tv": 0,
+      "specials": ["Herd 3~", "Geschirrspüler", "Kühlschrank", "Dunstabzug"]
+    },
+    "schlafen": {
+      "sockets": 4,
+      "lights": 1,
+      "switches": 1,
+      "data_tv": 1,
+      "specials": ["RWM"]
+    },
+    "kind": {
+      "sockets": 4,
+      "lights": 1,
+      "switches": 1,
+      "data_tv": 1,
+      "specials": ["RWM"]
+    },
+    "bad": {
+      "sockets": 2,
+      "lights": 2,
+      "switches": 1,
+      "data_tv": 0,
+      "specials": []
+    },
+    "wc": {
+      "sockets": 1,
+      "lights": 1,
+      "switches": 1,
+      "data_tv": 0,
+      "specials": []
+    },
+    "flur": {
+      "sockets": 1,
+      "lights": 1,
+      "switches": 2,
+      "data_tv": 0,
+      "specials": ["Sprechanlage", "RWM"]
+    },
+    "abstell": {
+      "sockets": 1,
+      "lights": 1,
+      "switches": 1,
+      "data_tv": 0,
+      "specials": ["WaMa", "Trockner"]
+    },
+    "balkon": {
+      "sockets": 1,
+      "lights": 1,
+      "switches": 0,
+      "data_tv": 0,
+      "specials": []
+    }
+  }
+}

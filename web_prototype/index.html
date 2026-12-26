@@ -1,0 +1,2690 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Wohnungsbau BIM-Automatisierung – Bausoll &amp; Elektro-Platzierung</title>
+  <meta name="description" content="End-to-End-Prototyp zur automatisierten Extraktion von Bausoll-Daten und normgerechten Platzierung von Steckdosen, Schaltern und Auslässen im Geschosswohnungsbau." />
+  <script src="https://www.gstatic.com/antigravity/web/dev/tailwindcss.min.js"></script>
+  <style>
+    :root {
+      --background: #f8fafc;
+      --content: #f1f5f9;
+      --card: #ffffff;
+      --border: #cbd5e1;
+      --card-border: #e2e8f0;
+      --foreground: #0f172a;
+      --muted-foreground: #475569;
+      --code-foreground: #1e293b;
+      --primary: #2563eb;
+      --primary-foreground: #ffffff;
+      --link: #2563eb;
+      --success: #16a34a;
+      --warning: #d97706;
+      --error: #dc2626;
+      --chart-1: #2563eb;
+      --chart-2: #0d9488;
+      --chart-3: #d97706;
+      --chart-4: #7c3aed;
+      --chart-5: #e11d48;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --background: #0f172a;
+        --content: #1e293b;
+        --card: #162033;
+        --border: #334155;
+        --card-border: #334155;
+        --foreground: #f1f5f9;
+        --muted-foreground: #94a3b8;
+        --code-foreground: #e2e8f0;
+        --primary: #3b82f6;
+        --primary-foreground: #ffffff;
+        --link: #60a5fa;
+        --success: #22c55e;
+        --warning: #f59e0b;
+        --error: #ef4444;
+        --chart-1: #3b82f6;
+        --chart-2: #14b8a6;
+        --chart-3: #f59e0b;
+        --chart-4: #a78bfa;
+        --chart-5: #fb7185;
+      }
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 0;
+      background: var(--background);
+      color: var(--foreground);
+      font-size: 14px;
+      line-height: 1.45;
+    }
+    .tab-btn {
+      position: relative;
+      transition: color 150ms ease, background-color 150ms ease;
+    }
+    .tab-btn[aria-selected="true"] {
+      color: var(--foreground);
+      font-weight: 600;
+    }
+    .tab-btn[aria-selected="true"]::after {
+      content: "";
+      position: absolute;
+      left: 0;
+      right: 0;
+      bottom: -1px;
+      height: 2px;
+      background: var(--primary);
+      border-radius: 2px 2px 0 0;
+    }
+    .plan-svg {
+      user-select: none;
+      touch-action: pan-x pan-y;
+    }
+    .device-node {
+      cursor: pointer;
+      transition: transform 120ms ease;
+    }
+    .device-node:hover .device-halo {
+      opacity: 0.35;
+    }
+    .device-node.selected .device-halo {
+      opacity: 0.55;
+      stroke-width: 2.5;
+    }
+    .mono {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+      font-variant-numeric: tabular-nums;
+    }
+    .scroll-thin::-webkit-scrollbar {
+      width: 6px;
+      height: 6px;
+    }
+    .scroll-thin::-webkit-scrollbar-thumb {
+      background: var(--border);
+      border-radius: 3px;
+    }
+    .code-pre {
+      background: var(--content);
+      color: var(--code-foreground);
+      border: 1px solid var(--border);
+      border-radius: 0.5rem;
+      padding: 0.75rem;
+      font-size: 12px;
+      line-height: 1.5;
+      overflow: auto;
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+    .pill-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.25rem;
+      font-size: 12px;
+      line-height: 1.2;
+      padding: 0.15rem 0.5rem;
+      border-radius: 9999px;
+      border: 1px solid var(--border);
+      white-space: nowrap;
+    }
+  </style>
+</head>
+<body class="bg-[var(--background)] text-[var(--foreground)] antialiased">
+  <div id="app" class="min-h-screen flex flex-col">
+    <!-- Header -->
+    <header class="sticky top-0 z-20 bg-[var(--card)] border-b border-[var(--border)]">
+      <div class="max-w-[1440px] mx-auto px-4 pt-3">
+        <div class="flex flex-wrap items-center justify-between gap-3 pb-3">
+          <div class="min-w-0">
+            <div class="flex items-center gap-2.5 flex-wrap">
+              <h1 class="text-base sm:text-lg font-semibold tracking-tight text-[var(--foreground)]">
+                Wohnungsbau TGA-Automatisierung
+              </h1>
+              <span class="pill-badge bg-[var(--content)] text-[var(--muted-foreground)]">
+                Prototyp · Bausoll → Normen → Platzierung → IFC4
+              </span>
+            </div>
+            <p class="text-xs text-[var(--muted-foreground)] mt-0.5">
+              Quartier „Am Stadtpark“ · 3 Gebäude · 36 Wohneinheiten · DIN 18015-2/3 · DIN VDE 0100-701 · DIN 18040-2
+            </p>
+          </div>
+          <div class="flex items-center gap-2 flex-wrap">
+            <label for="scenarioSelect" class="text-xs text-[var(--muted-foreground)]">Projekt-Vorlage:</label>
+            <select id="scenarioSelect" class="text-xs bg-[var(--content)] text-[var(--foreground)] border border-[var(--border)] rounded-md px-2.5 py-1.5 focus:outline-none focus:ring-1 focus:ring-[var(--primary)]">
+              <option value="standard">Geförderter Wohnungsbau (DIN 18015-2 AW 1)</option>
+              <option value="komfort">Eigentumswohnungen Komfort (RAL-RG 678 AW 2–3)</option>
+              <option value="barrierefrei">Barrierefreies Wohnen (DIN 18040-2 R-Wohnung)</option>
+            </select>
+            <button id="btnRunAll" type="button" class="text-xs font-medium px-3 py-1.5 rounded-md bg-[var(--primary)] text-[var(--primary-foreground)] hover:opacity-90 transition cursor-pointer">
+              Neu berechnen
+            </button>
+          </div>
+        </div>
+
+        <!-- Tabs -->
+        <nav class="flex items-center gap-1 overflow-x-auto whitespace-nowrap -mb-px" role="tablist" aria-label="Workflow-Schritte">
+          <button id="tab-bausoll" role="tab" aria-selected="true" data-tab="bausoll" class="tab-btn px-3.5 py-2 text-xs text-[var(--muted-foreground)] hover:text-[var(--foreground)] cursor-pointer">
+            1. Bausoll &amp; Extraktions-Prompt
+          </button>
+          <button id="tab-plan" role="tab" aria-selected="false" data-tab="plan" class="tab-btn px-3.5 py-2 text-xs text-[var(--muted-foreground)] hover:text-[var(--foreground)] cursor-pointer">
+            2. Grundriss &amp; Regel-Platzierung
+          </button>
+          <button id="tab-batch" role="tab" aria-selected="false" data-tab="batch" class="tab-btn px-3.5 py-2 text-xs text-[var(--muted-foreground)] hover:text-[var(--foreground)] cursor-pointer">
+            3. Quartier-Batch (36 WE) &amp; Export
+          </button>
+        </nav>
+      </div>
+    </header>
+
+    <!-- Main Content -->
+    <main class="flex-1 max-w-[1440px] w-full mx-auto px-4 py-4">
+      <!-- ==================== TAB 1: BAUSOLL & PROMPT ==================== -->
+      <section id="panel-bausoll" class="space-y-4">
+        <div class="grid grid-cols-1 lg:grid-cols-12 gap-4">
+          <!-- Left: Input documents (Fließtext + Raumbuch CSV) -->
+          <div class="lg:col-span-6 space-y-4">
+            <div class="bg-[var(--card)] border border-[var(--border)] rounded-lg p-4 space-y-3">
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h2 class="text-sm font-semibold text-[var(--foreground)]">Eingang A: Baubeschreibung / Projektvorgaben (Fließtext)</h2>
+                  <p class="text-xs text-[var(--muted-foreground)]">Änderungen im Text (z. B. Höhen, Normen, Barrierefreiheit, Jalousien) werden live extrahiert.</p>
+                </div>
+                <label class="text-xs px-2.5 py-1 rounded border border-[var(--border)] bg-[var(--content)] text-[var(--foreground)] hover:opacity-85 cursor-pointer">
+                  .txt / .md laden
+                  <input id="fileTextInput" type="file" accept=".txt,.md,.text" class="hidden" />
+                </label>
+              </div>
+              <textarea id="specTextInput" rows="8" class="w-full text-xs mono bg-[var(--content)] text-[var(--foreground)] border border-[var(--border)] rounded-md p-2.5 focus:outline-none focus:ring-1 focus:ring-[var(--primary)] scroll-thin"></textarea>
+            </div>
+
+            <div class="bg-[var(--card)] border border-[var(--border)] rounded-lg p-4 space-y-3">
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h2 class="text-sm font-semibold text-[var(--foreground)]">Eingang B: Raumbuch / Ausstattungsmatrix (CSV / Excel-Paste)</h2>
+                  <p class="text-xs text-[var(--muted-foreground)]">Format: <span class="mono">Raumtyp;Steckdosen;Brennstellen;Schalter;Daten_TV;Sonderanschluesse</span></p>
+                </div>
+                <label class="text-xs px-2.5 py-1 rounded border border-[var(--border)] bg-[var(--content)] text-[var(--foreground)] hover:opacity-85 cursor-pointer">
+                  .csv laden
+                  <input id="fileCsvInput" type="file" accept=".csv,.tsv,.txt" class="hidden" />
+                </label>
+              </div>
+              <textarea id="specCsvInput" rows="9" class="w-full text-xs mono bg-[var(--content)] text-[var(--foreground)] border border-[var(--border)] rounded-md p-2.5 focus:outline-none focus:ring-1 focus:ring-[var(--primary)] scroll-thin"></textarea>
+            </div>
+          </div>
+
+          <!-- Right: Live extracted Bausoll JSON + DIN Check + Production LLM Prompt -->
+          <div class="lg:col-span-6 space-y-4">
+            <div class="bg-[var(--card)] border border-[var(--border)] rounded-lg p-4 space-y-3">
+              <div class="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border)] pb-2.5">
+                <div class="flex items-center gap-2 flex-wrap">
+                  <h2 class="text-sm font-semibold text-[var(--foreground)]">Extrahiertes Bausoll &amp; Normen-Abgleich</h2>
+                  <span id="extractionStatusBadge" class="pill-badge text-xs"></span>
+                </div>
+                <div class="flex items-center gap-1.5">
+                  <button id="subtab-structured" type="button" class="text-xs px-2.5 py-1 rounded border border-[var(--border)] bg-[var(--primary)] text-[var(--primary-foreground)] cursor-pointer">Strukturiert</button>
+                  <button id="subtab-json" type="button" class="text-xs px-2.5 py-1 rounded border border-[var(--border)] bg-[var(--content)] text-[var(--foreground)] cursor-pointer">JSON</button>
+                  <button id="subtab-prompt" type="button" class="text-xs px-2.5 py-1 rounded border border-[var(--border)] bg-[var(--content)] text-[var(--foreground)] cursor-pointer">LLM-Prompt</button>
+                </div>
+              </div>
+
+              <!-- Global Extracted Parameters -->
+              <div id="view-structured" class="space-y-3">
+                <div id="globalParamsGrid" class="grid grid-cols-2 sm:grid-cols-3 gap-2"></div>
+
+                <!-- DIN Compliance Alerts -->
+                <div id="dinAlertsBox" class="space-y-1.5"></div>
+
+                <!-- Room Table -->
+                <div class="overflow-x-auto border border-[var(--border)] rounded-md">
+                  <table class="w-full text-xs text-left border-collapse">
+                    <thead class="bg-[var(--content)] text-[var(--muted-foreground)] border-b border-[var(--border)]">
+                      <tr>
+                        <th class="py-2 px-2.5 font-medium">Raumtyp</th>
+                        <th class="py-2 px-2 font-medium text-right">SD</th>
+                        <th class="py-2 px-2 font-medium text-right">DIN Min</th>
+                        <th class="py-2 px-2 font-medium text-right">Licht</th>
+                        <th class="py-2 px-2 font-medium text-right">IKT/TV</th>
+                        <th class="py-2 px-2.5 font-medium">Sonderanschlüsse / Hinweise</th>
+                      </tr>
+                    </thead>
+                    <tbody id="bausollTableBody" class="divide-y divide-[var(--border)]"></tbody>
+                  </table>
+                </div>
+
+                <div class="flex flex-wrap items-center justify-between gap-2 pt-1">
+                  <label class="flex items-center gap-2 text-xs text-[var(--foreground)] cursor-pointer">
+                    <input id="chkEnforceDin" type="checkbox" checked class="accent-[var(--primary)]" />
+                    Unterschreitungen automatisch auf DIN 18015-2 Mindestausstattung anheben
+                  </label>
+                  <button id="btnGoToPlan" type="button" class="text-xs font-medium px-3 py-1.5 rounded-md bg-[var(--primary)] text-[var(--primary-foreground)] hover:opacity-90 cursor-pointer">
+                    Im Grundriss platzieren →
+                  </button>
+                </div>
+              </div>
+
+              <!-- Raw JSON View -->
+              <div id="view-json" class="hidden space-y-2">
+                <div class="flex items-center justify-between">
+                  <span class="text-xs text-[var(--muted-foreground)]">Validiertes Ziel-Schema (Übergabe an Regel-Engine / Revit / IfcOpenShell)</span>
+                  <button id="btnCopyJson" type="button" class="text-xs px-2.5 py-1 rounded border border-[var(--border)] bg-[var(--content)] hover:opacity-85 cursor-pointer">JSON kopieren</button>
+                </div>
+                <pre id="extractedJsonPre" class="code-pre max-h-[460px] scroll-thin"></pre>
+              </div>
+
+              <!-- Production LLM Prompt View -->
+              <div id="view-prompt" class="hidden space-y-2">
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                  <span class="text-xs text-[var(--muted-foreground)]">Produktionsreifer System-Prompt für PDF-Baubeschreibungen + Excel-Raumbücher</span>
+                  <button id="btnCopyPrompt" type="button" class="text-xs px-2.5 py-1 rounded border border-[var(--border)] bg-[var(--content)] hover:opacity-85 cursor-pointer">Prompt kopieren</button>
+                </div>
+                <pre id="llmPromptPre" class="code-pre max-h-[460px] scroll-thin"></pre>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== TAB 2: GRUNDRISS & PLATZIERUNG ==================== -->
+      <section id="panel-plan" class="hidden space-y-4">
+        <!-- Control Bar -->
+        <div class="bg-[var(--card)] border border-[var(--border)] rounded-lg p-3 flex flex-wrap items-center justify-between gap-3">
+          <div class="flex flex-wrap items-center gap-3">
+            <div class="flex items-center gap-2">
+              <label for="unitTypeSelect" class="text-xs text-[var(--muted-foreground)]">Wohneinheit:</label>
+              <select id="unitTypeSelect" class="text-xs bg-[var(--content)] text-[var(--foreground)] border border-[var(--border)] rounded-md px-2.5 py-1.5">
+                <option value="we_2zi">WE-Typ A · 2-Zi-Wohnung (65,4 m²)</option>
+                <option value="we_3zi">WE-Typ B · 3-Zi-Familienwohnung (89,4 m²)</option>
+                <option value="we_1zi">WE-Typ C · 1-Zi-Apartment / Kompakt (46,3 m²)</option>
+              </select>
+            </div>
+            <label class="flex items-center gap-1.5 text-xs text-[var(--foreground)] cursor-pointer">
+              <input id="chkMirror" type="checkbox" class="accent-[var(--primary)]" />
+              Gespiegelt (X-Achse)
+            </label>
+          </div>
+
+          <!-- Rule Toggles -->
+          <div class="flex flex-wrap items-center gap-x-4 gap-y-2 text-xs">
+            <label class="flex items-center gap-1.5 cursor-pointer">
+              <input id="chkShowWetZones" type="checkbox" checked class="accent-[var(--primary)]" />
+              Schutzbereiche Bad (VDE 0100-701)
+            </label>
+            <label class="flex items-center gap-1.5 cursor-pointer">
+              <input id="chkShowUsableWalls" type="checkbox" checked class="accent-[var(--primary)]" />
+              Nutzbare Wandzonen
+            </label>
+            <label class="flex items-center gap-1.5 cursor-pointer">
+              <input id="chkBlockUnderWindow" type="checkbox" checked class="accent-[var(--primary)]" />
+              Fensterbrüstung (Heizkörper) sperren
+            </label>
+            <label class="flex items-center gap-1.5 cursor-pointer">
+              <input id="chkForbidPartyWall" type="checkbox" class="accent-[var(--primary)]" />
+              Wohnungstrennwand komplett sperren
+            </label>
+          </div>
+        </div>
+
+        <!-- Main Workspace Grid -->
+        <div class="grid grid-cols-1 lg:grid-cols-12 gap-4">
+          <!-- Floorplan Canvas (SVG) -->
+          <div class="lg:col-span-8 bg-[var(--card)] border border-[var(--border)] rounded-lg p-3 flex flex-col gap-2.5 min-w-0">
+            <div class="flex flex-wrap items-center justify-between gap-2 text-xs border-b border-[var(--border)] pb-2">
+              <div class="flex items-center gap-2 flex-wrap">
+                <span id="planTitleText" class="font-semibold text-[var(--foreground)]"></span>
+                <span id="planNormBadge" class="pill-badge bg-[var(--content)] text-[var(--muted-foreground)]"></span>
+              </div>
+              <div id="planSummaryCounters" class="flex items-center gap-3 mono text-[var(--muted-foreground)] flex-wrap"></div>
+            </div>
+
+            <!-- SVG Viewport -->
+            <div class="w-full overflow-x-auto bg-[var(--content)] border border-[var(--border)] rounded-md p-2">
+              <svg id="floorplanSvg" class="plan-svg w-full h-auto block" style="min-width: 560px; max-height: 560px;" viewBox="0 0 980 760" xmlns="http://www.w3.org/2000/svg"></svg>
+            </div>
+
+            <!-- Legend -->
+            <div class="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs text-[var(--muted-foreground)] pt-1">
+              <span class="inline-flex items-center gap-1.5"><span class="inline-block w-3 h-3 rounded-full" style="background: var(--chart-1);"></span>Steckdose (SD / Kombi)</span>
+              <span class="inline-flex items-center gap-1.5"><span class="inline-block w-3 h-3 rounded-sm" style="background: var(--chart-2);"></span>Schalter / Taster (S / JT)</span>
+              <span class="inline-flex items-center gap-1.5"><span class="inline-block w-3 h-3 rounded-full" style="background: var(--chart-3);"></span>Brennstelle (L / WL)</span>
+              <span class="inline-flex items-center gap-1.5"><span class="inline-block w-3 h-3 rounded-sm" style="background: var(--chart-4);"></span>Daten / TV (RJ45 / Koax)</span>
+              <span class="inline-flex items-center gap-1.5"><span class="inline-block w-3 h-3 rounded-sm" style="background: var(--chart-5);"></span>Sonderanschluss (Herd/GSP/WaMa)</span>
+              <span class="inline-flex items-center gap-1.5"><span class="inline-block w-3 h-3 rounded-full border border-dashed" style="border-color: var(--error); background: color-mix(in srgb, var(--error) 18%, transparent);"></span>Schutzbereich 0–2 (Bad)</span>
+              <span class="inline-flex items-center gap-1.5"><span class="inline-block w-4 h-1" style="background: var(--warning);"></span>Wohnungstrennwand (F90/Schall)</span>
+            </div>
+          </div>
+
+          <!-- Right Sidebar: Inspector + Conflict Log -->
+          <div class="lg:col-span-4 space-y-4 min-w-0">
+            <!-- Selected Element Inspector -->
+            <div class="bg-[var(--card)] border border-[var(--border)] rounded-lg p-3.5 space-y-2.5">
+              <div class="flex items-center justify-between border-b border-[var(--border)] pb-2">
+                <h2 class="text-sm font-semibold text-[var(--foreground)]">Bauteil-Inspektor</h2>
+                <span class="text-xs text-[var(--muted-foreground)]">Symbol im Plan anklicken</span>
+              </div>
+              <div id="deviceInspector" class="text-xs space-y-2">
+                <p class="text-[var(--muted-foreground)]">Klicke auf eine platzierte Steckdose, einen Schalter oder Anschluss im Grundriss, um 3D-Koordinaten, Einbauhöhe (OKFF), Wandtyp, Stromkreis und Norm-Begründung anzuzeigen.</p>
+              </div>
+            </div>
+
+            <!-- Conflicts & Audit Trail -->
+            <div class="bg-[var(--card)] border border-[var(--border)] rounded-lg p-3.5 space-y-2.5">
+              <div class="flex items-center justify-between border-b border-[var(--border)] pb-2">
+                <h2 class="text-sm font-semibold text-[var(--foreground)]">Prüf- &amp; Konfliktprotokoll</h2>
+                <span id="conflictCountBadge" class="pill-badge"></span>
+              </div>
+              <div id="conflictList" class="space-y-2 max-h-[260px] overflow-y-auto scroll-thin pr-1"></div>
+            </div>
+
+            <!-- Room Mapping Summary -->
+            <div class="bg-[var(--card)] border border-[var(--border)] rounded-lg p-3.5 space-y-2">
+              <h2 class="text-sm font-semibold text-[var(--foreground)] border-b border-[var(--border)] pb-2">Raum-Mapping (Architektur → Bausoll)</h2>
+              <div id="roomMappingList" class="space-y-1.5 text-xs"></div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== TAB 3: QUARTIER-BATCH (36 WE) & EXPORT ==================== -->
+      <section id="panel-batch" class="hidden space-y-4">
+        <!-- KPI Strip -->
+        <div id="batchKpiGrid" class="grid grid-cols-2 sm:grid-cols-4 gap-3"></div>
+
+        <!-- Export Actions -->
+        <div class="bg-[var(--card)] border border-[var(--border)] rounded-lg p-4 flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 class="text-sm font-semibold text-[var(--foreground)]">Export für BIM-Zielsysteme &amp; Mengenermittlung</h2>
+            <p class="text-xs text-[var(--muted-foreground)]">Alle 36 Wohneinheiten werden mit realen Gebäude-/Geschoss-Offsets und Spiegelungen in 3D-Koordinaten erzeugt.</p>
+          </div>
+          <div class="flex flex-wrap items-center gap-2">
+            <button id="btnExportIfc" type="button" class="text-xs font-medium px-3 py-1.5 rounded-md bg-[var(--primary)] text-[var(--primary-foreground)] hover:opacity-90 cursor-pointer">
+              IFC4-Teilmodell (.ifc) herunterladen
+            </button>
+            <button id="btnExportJson" type="button" class="text-xs font-medium px-3 py-1.5 rounded-md border border-[var(--border)] bg-[var(--content)] text-[var(--foreground)] hover:opacity-85 cursor-pointer">
+              BIM-JSON (Revit / Dynamo)
+            </button>
+            <button id="btnExportCsv" type="button" class="text-xs font-medium px-3 py-1.5 rounded-md border border-[var(--border)] bg-[var(--content)] text-[var(--foreground)] hover:opacity-85 cursor-pointer">
+              Mengenliste / LV (.csv)
+            </button>
+          </div>
+        </div>
+
+        <!-- Building & Unit Matrix -->
+        <div class="grid grid-cols-1 lg:grid-cols-12 gap-4">
+          <div class="lg:col-span-8 bg-[var(--card)] border border-[var(--border)] rounded-lg p-4 space-y-3 min-w-0">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <h2 class="text-sm font-semibold text-[var(--foreground)]">Gebäude- &amp; Wohneinheiten-Übersicht (3 Gebäude · 36 WE)</h2>
+              <div class="flex items-center gap-2 text-xs">
+                <label for="buildingFilter" class="text-[var(--muted-foreground)]">Gebäude:</label>
+                <select id="buildingFilter" class="bg-[var(--content)] text-[var(--foreground)] border border-[var(--border)] rounded px-2 py-1 text-xs">
+                  <option value="all">Alle Gebäude (36 WE)</option>
+                  <option value="Haus A">Haus A – Nord (12 WE)</option>
+                  <option value="Haus B">Haus B – Mitte (15 WE)</option>
+                  <option value="Haus C">Haus C – Süd (9 WE)</option>
+                </select>
+              </div>
+            </div>
+            <div class="overflow-x-auto border border-[var(--border)] rounded-md max-h-[420px] overflow-y-auto scroll-thin">
+              <table class="w-full text-xs text-left border-collapse">
+                <thead class="sticky top-0 bg-[var(--content)] text-[var(--muted-foreground)] border-b border-[var(--border)]">
+                  <tr>
+                    <th class="py-2 px-2.5 font-medium">WE-ID</th>
+                    <th class="py-2 px-2 font-medium">Gebäude / Geschoss</th>
+                    <th class="py-2 px-2 font-medium">Typ</th>
+                    <th class="py-2 px-2 font-medium text-right">SD</th>
+                    <th class="py-2 px-2 font-medium text-right">Schalter</th>
+                    <th class="py-2 px-2 font-medium text-right">Licht</th>
+                    <th class="py-2 px-2 font-medium text-right">IKT</th>
+                    <th class="py-2 px-2 font-medium text-right">Sonder</th>
+                    <th class="py-2 px-2 font-medium">Prüfstatus</th>
+                    <th class="py-2 px-2 font-medium text-right">Plan</th>
+                  </tr>
+                </thead>
+                <tbody id="batchTableBody" class="divide-y divide-[var(--border)]"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <!-- Aggregated BOM & IFC Preview -->
+          <div class="lg:col-span-4 space-y-4 min-w-0">
+            <div class="bg-[var(--card)] border border-[var(--border)] rounded-lg p-4 space-y-2.5">
+              <h2 class="text-sm font-semibold text-[var(--foreground)] border-b border-[var(--border)] pb-2">Gesamt-Mengenermittlung (36 WE)</h2>
+              <div id="batchBomList" class="space-y-1.5 text-xs"></div>
+            </div>
+            <div class="bg-[var(--card)] border border-[var(--border)] rounded-lg p-4 space-y-2">
+              <div class="flex items-center justify-between">
+                <h2 class="text-sm font-semibold text-[var(--foreground)]">IFC4 Vorschau (Auszug)</h2>
+                <span class="text-xs mono text-[var(--muted-foreground)]">ISO 10303-21</span>
+              </div>
+              <pre id="ifcPreviewPre" class="code-pre max-h-[210px] scroll-thin"></pre>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <!-- Toast Notification -->
+    <div id="toast" class="fixed bottom-4 right-4 z-50 hidden px-3.5 py-2 rounded-md bg-[var(--foreground)] text-[var(--background)] text-xs font-medium shadow-lg"></div>
+  </div>
+
+  <script>
+    // =========================================================================
+    // 1. DOMAIN CONSTANTS: DIN 18015-2 MINIMUMS & SCENARIO PRESETS
+    // =========================================================================
+    const DIN_18015_2_MIN = {
+      wohnen:  { sockets: 5, lights: 1, switches: 1, dataTv: 1, specials: [] },
+      kueche:  { sockets: 5, lights: 2, switches: 1, dataTv: 0, specials: ['Herd 3~', 'Geschirrspüler', 'Kühlschrank', 'Dunstabzug'] },
+      schlafen:{ sockets: 4, lights: 1, switches: 1, dataTv: 1, specials: ['RWM'] },
+      kind:    { sockets: 4, lights: 1, switches: 1, dataTv: 1, specials: ['RWM'] },
+      bad:     { sockets: 2, lights: 2, switches: 1, dataTv: 0, specials: [] },
+      wc:      { sockets: 1, lights: 1, switches: 1, dataTv: 0, specials: [] },
+      flur:    { sockets: 1, lights: 1, switches: 2, dataTv: 0, specials: ['Sprechanlage', 'RWM'] },
+      abstell: { sockets: 1, lights: 1, switches: 1, dataTv: 0, specials: ['WaMa'] },
+      balkon:  { sockets: 1, lights: 1, switches: 0, dataTv: 0, specials: [] }
+    };
+
+    const ROOM_TYPE_LABELS = {
+      wohnen: 'Wohnen / Essen',
+      kueche: 'Küche',
+      schlafen: 'Schlafzimmer',
+      kind: 'Kinder- / Arbeitszimmer',
+      bad: 'Badezimmer',
+      wc: 'Gäste-WC',
+      flur: 'Flur / Diele',
+      abstell: 'Abstellraum / HWR',
+      balkon: 'Balkon / Loggia'
+    };
+
+    const SCENARIOS = {
+      standard: {
+        text: `BAUBESCHREIBUNG ELEKTROTECHNIK – QUARTIER AM STADTPARK (LOS 1–3)
+Grundlage: DIN 18015-2 Mindestausstattung (Ausstattungswert 1), DIN 18015-3 Installationszonen, DIN VDE 0100-701 (Bad) sowie DIN 14676 (Rauchwarnmelder).
+
+Einbauhöhen (OKFF):
+- Lichtschalter: 1,05 m OKFF (auf Schlossseite der Tür, 18 cm zur Zarge)
+- Steckdosen allgemein: 0,30 m OKFF
+- Steckdosen Küche (Arbeitsplatte) & Bad (Waschtisch): 1,15 m OKFF
+- Wandleuchte Bad über Waschtisch: 1,95 m OKFF
+
+Konstruktive Vorgaben:
+- Wohnungstrennwände (Stahlbeton / Kalksandstein F90, Schallschutz): Möglichst vermeiden; falls unvermeidbar, nur mit zugelassenen Schallschutz-UP-Dosen und Versatz zur Nachbar-WE.
+- Außenwände: Luftdichte Hohlwand-/UP-Dosen verwenden.
+- Elektrische Rollläden / Jalousietaster: Nicht im Grundpaket enthalten (nur Vorbereitung).
+- TV/Netzwerk: Kombinierte Multimediadose (1x RJ45 + Koax) im Wohn- und Schlafbereich.`,
+        csv: `Raumtyp;Steckdosen;Brennstellen;Schalter;Daten_TV;Sonderanschluesse
+Wohnen;5;1;1;1;
+Kueche;5;2;1;0;Herd 3~, Geschirrspueler, Kuehlschrank, Dunstabzug
+Schlafen;4;1;1;1;RWM
+Kind;4;1;1;1;RWM
+Bad;2;2;1;0;
+WC;1;1;1;0;
+Flur;1;1;2;0;Sprechanlage, RWM
+Abstell;1;1;1;0;WaMa, Trockner
+Balkon;1;1;0;0;`
+      },
+      komfort: {
+        text: `AUSSTATTUNGSBESCHREIBUNG EIGENTUMSWOHNUNGEN – KOMFORTPAKET
+Grundlage: RAL-RG 678 Ausstattungswert 2–3 (Komfort), DIN 18015-2/3, DIN VDE 0100-701.
+
+Einbauhöhen (OKFF):
+- Schalter / Taster: 1,05 m OKFF (inkl. Steckdose 0,30 m unter Hauptschalter)
+- Steckdosen allgemein: 0,30 m OKFF
+- Steckdosen Arbeitsplatte Küche & Waschtisch Bad: 1,15 m OKFF
+
+Besondere Anforderungen:
+- Elektrische Raffstores an allen Wohn-, Schlaf- und Kinderzimmerfenstern: Jalousietaster (JT) direkt neben jedem Fenster vorsehen.
+- Wohnen/Essen: Medienwand mit 3-fach Steckdose + 2x RJ45 Netzwerk + Koax.
+- Schlafzimmer: Beidseitige Nachttisch-Steckdosen (2-fach inkl. USB-C) und Wechselschaltung am Bett.
+- Wohnungstrennwände: Schallschutz-UP-Dosen Pflicht, Versatz prüfen.
+- Balkon / Loggia: IP44 Außensteckdose und Wandleuchte von innen schaltbar.`,
+        csv: `Raumtyp;Steckdosen;Brennstellen;Schalter;Daten_TV;Sonderanschluesse
+Wohnen;8;2;2;2;Jalousietaster
+Kueche;7;2;1;0;Herd 3~, Backofen, Geschirrspueler, Kuehlschrank, Dunstabzug
+Schlafen;6;1;2;2;RWM, Jalousietaster
+Kind;6;1;1;2;RWM, Jalousietaster
+Bad;3;2;1;0;Handtuchheizkoerper
+WC;1;1;1;0;
+Flur;2;2;2;0;Videosprechanlage, RWM
+Abstell;2;1;1;0;WaMa, Trockner
+Balkon;1;1;0;0;`
+      },
+      barrierefrei: {
+        text: `PROJEKTVORGABE BARRIEREFREIES WOHNEN – DIN 18040-2 (R-WOHNUNG)
+Grundlage: DIN 18040-2 barrierefrei und rollstuhlgerecht, DIN 18015-2 (AW 2), DIN VDE 0100-701.
+
+Verbindliche Höhen & Abstände (DIN 18040-2):
+- Schalterhöhe: 0,85 m OKFF (Greifhöhe im Sitzen)
+- Steckdosen allgemein: 0,85 m OKFF (alternativ 0,40–0,85 m, hier einheitlich 0,85 m für Bedienbarkeit)
+- Arbeitsplatte / Waschtisch: 0,85 m bis 1,05 m OKFF
+- Zwingender Eckabstand: Alle Schalter und Steckdosen müssen mindestens 0,50 m Abstand aus Raumecken einhalten!
+
+Zusatzausstattung:
+- Jalousietaster elektrisch an allen Wohn- und Schlaffenstern auf 0,85 m OKFF.
+- Bad: Notruf-Vorbereitung (Zugtaster) sowie schwellenlose Dusche (Schutzbereiche DIN VDE 0100-701 strikt einhalten).
+- Wohnungstrennwände: Schallschutzdosen erforderlich.`,
+        csv: `Raumtyp;Steckdosen;Brennstellen;Schalter;Daten_TV;Sonderanschluesse
+Wohnen;6;2;1;2;Jalousietaster
+Kueche;5;2;1;0;Herd 3~, Geschirrspueler, Kuehlschrank, Dunstabzug
+Schlafen;5;1;2;1;RWM, Jalousietaster
+Kind;4;1;1;1;RWM, Jalousietaster
+Bad;2;2;1;0;Notruf
+WC;1;1;1;0;
+Flur;2;1;2;0;Videosprechanlage, RWM
+Abstell;2;1;1;0;WaMa
+Balkon;1;1;0;0;`
+      }
+    };
+
+    const PRODUCTION_LLM_PROMPT = `SYSTEM-PROMPT: BAUSOLL-EXTRAKTION ELEKTROTECHNIK (WOHNUNGSBAU)
+==================================================================
+Rolle:
+Du bist ein präziser TGA-Fachplaner (Elektrotechnik, KG 440) für den deutschen Geschosswohnungsbau.
+Deine Aufgabe ist es, aus unstrukturierten Baubeschreibungen (PDF/DOCX) und Raumbuch-Tabellen (Excel/CSV) ein strikt validiertes JSON-Bausoll zu extrahieren.
+
+Strikte Regeln:
+1. Halluziniere KEINE Stückzahlen oder Höhen. Wenn eine Angabe fehlt, setze "source": "DIN_FALLBACK" und markiere "needs_review": true.
+2. Normalisiere alle Raumbezeichnungen auf das kontrollierte Vokabular:
+   ["wohnen", "kueche", "schlafen", "kind", "bad", "wc", "flur", "abstell", "balkon"].
+3. Erkenne normrelevante Randbedingungen explizit:
+   - Ausstattungsklasse (DIN 18015-2 AW 1 / RAL-RG 678 AW 2–3)
+   - Barrierefreiheit (DIN 18040-2 -> Bedienhöhe 0.85 m, Eckabstand >= 0.50 m)
+   - Jalousie-/Rollladensteuerung (elektrisch -> Jalousietaster an Fenstern)
+   - Wandvorgaben (Wohnungstrennwände Schallschutz/F90, Außenwand luftdicht)
+4. Belege JEDE extrahierte Zahl/Regel mit "source_quote" (wörtliches Zitat + Dokument/Seite/Zeile) und "confidence" (0.0–1.0).
+5. Prüfe Widersprüche zwischen Fließtext und Raumbuch-Tabelle und liste sie in "conflicts[]".
+6. Gib AUSSCHLIESSLICH valides JSON gemäß dem folgenden Schema aus:
+
+{
+  "project_meta": {
+    "standard_class": "AW1 | AW2 | AW3",
+    "barrierefrei_din18040": boolean,
+    "jalo_taster_required": boolean,
+    "heights_m": {
+      "switch": number,
+      "socket_general": number,
+      "socket_worktop": number,
+      "wall_light_bath": number
+    },
+    "corner_margin_m": number,
+    "party_wall_policy": "avoid_with_acoustic_box | forbid | allow"
+  },
+  "rooms": {
+    "<room_type>": {
+      "sockets": integer,
+      "lights": integer,
+      "switches": integer,
+      "data_tv": integer,
+      "specials": ["Herd 3~", "Geschirrspüler", "Kühlschrank", "Dunstabzug", "WaMa", "Trockner", "RWM", "Sprechanlage", "Notruf"],
+      "source_quote": string,
+      "confidence": number
+    }
+  },
+  "conflicts": [
+    { "scope": string, "severity": "warning | error", "message": string }
+  ]
+}`;
+
+    // =========================================================================
+    // 2. ARCHITECTURE FLOORPLAN DEFINITIONS (REAL METER COORDINATES)
+    // =========================================================================
+    // Each room has rectangular bounds (x, y, w, h) and explicit perimeter metadata:
+    // walls: { top, bottom, left, right } -> wallType: 'aussen' | 'trennwand' | 'innen'
+    // doors: { edge: 'top'|'bottom'|'left'|'right', offset, width, hingeSide: 'start'|'end', swingIn: bool, isEntry?: bool }
+    //   Note: offset is measured from edge start (left->right for top/bottom, top->bottom for left/right).
+    // windows: { edge, offset, width, brh } (brh in meters; 0 = bodentief)
+    // fixtures: { kind: 'kitchen'|'bathtub'|'shower'|'vanity'|'wc'|'bed'|'shaft', x, y, w, h, edge? }
+    const FLOORPLANS = {
+      we_2zi: {
+        id: 'we_2zi',
+        name: 'WE-Typ A · 2-Zi-Wohnung',
+        areaLabel: '65,4 m²',
+        width: 9.2,
+        height: 8.7,
+        indoorHeight: 7.2,
+        rooms: [
+          {
+            id: 'r_kueche',
+            rawName: 'W01.02 Kochen',
+            type: 'kueche',
+            x: 0.0, y: 0.0, w: 3.2, h: 2.8,
+            walls: { top: 'trennwand', left: 'aussen', right: 'innen', bottom: 'innen' },
+            doors: [{ edge: 'right', offset: 1.65, width: 0.85, hingeSide: 'end', swingIn: true }],
+            windows: [{ edge: 'left', offset: 0.9, width: 1.2, brh: 1.05 }],
+            fixtures: [{ kind: 'kitchen', x: 0.05, y: 0.05, w: 3.05, h: 0.62, edge: 'top' }]
+          },
+          {
+            id: 'r_flur',
+            rawName: 'W01.00 Diele/Flur',
+            type: 'flur',
+            x: 3.2, y: 0.0, w: 3.4, h: 2.8,
+            walls: { top: 'trennwand', left: 'innen', right: 'innen', bottom: 'innen' },
+            doors: [
+              { edge: 'top', offset: 1.2, width: 0.98, hingeSide: 'end', swingIn: true, isEntry: true },
+              { edge: 'left', offset: 1.65, width: 0.85, hingeSide: 'end', swingIn: false },
+              { edge: 'right', offset: 1.65, width: 0.85, hingeSide: 'end', swingIn: false },
+              { edge: 'bottom', offset: 0.35, width: 0.90, hingeSide: 'start', swingIn: false },
+              { edge: 'bottom', offset: 2.25, width: 0.90, hingeSide: 'start', swingIn: false }
+            ],
+            windows: [],
+            fixtures: []
+          },
+          {
+            id: 'r_bad',
+            rawName: 'W01.04 Bad/WC',
+            type: 'bad',
+            x: 6.6, y: 0.0, w: 2.6, h: 2.8,
+            walls: { top: 'trennwand', left: 'innen', right: 'trennwand', bottom: 'innen' },
+            doors: [{ edge: 'left', offset: 1.65, width: 0.85, hingeSide: 'end', swingIn: true }],
+            windows: [],
+            fixtures: [
+              { kind: 'shaft', x: 6.6, y: 0.0, w: 0.55, h: 0.55 },
+              { kind: 'bathtub', x: 8.42, y: 0.05, w: 0.75, h: 1.72 },
+              { kind: 'wc', x: 7.35, y: 0.05, w: 0.42, h: 0.56 },
+              { kind: 'vanity', x: 7.1, y: 2.28, w: 0.72, h: 0.48, edge: 'bottom' }
+            ]
+          },
+          {
+            id: 'r_wohnen',
+            rawName: 'W01.01 Wohnen/Essen',
+            type: 'wohnen',
+            x: 0.0, y: 2.8, w: 5.2, h: 4.4,
+            walls: { top: 'innen', left: 'aussen', right: 'innen', bottom: 'aussen' },
+            doors: [{ edge: 'top', offset: 3.55, width: 0.90, hingeSide: 'start', swingIn: true }],
+            windows: [
+              { edge: 'left', offset: 1.2, width: 1.8, brh: 0.90 },
+              { edge: 'bottom', offset: 1.2, width: 2.4, brh: 0.0 } // bodentief zum Balkon
+            ],
+            fixtures: []
+          },
+          {
+            id: 'r_schlafen',
+            rawName: 'W01.03 Zi. 1 (Schlafen)',
+            type: 'schlafen',
+            x: 5.2, y: 2.8, w: 4.0, h: 4.4,
+            walls: { top: 'innen', left: 'innen', right: 'trennwand', bottom: 'aussen' },
+            doors: [{ edge: 'top', offset: 0.25, width: 0.90, hingeSide: 'start', swingIn: true }],
+            windows: [{ edge: 'bottom', offset: 1.1, width: 1.8, brh: 0.90 }],
+            fixtures: [{ kind: 'bed', x: 7.15, y: 3.75, w: 2.0, h: 1.9, edge: 'right' }]
+          },
+          {
+            id: 'r_balkon',
+            rawName: 'W01.05 Balkon Süd',
+            type: 'balkon',
+            x: 0.0, y: 7.2, w: 4.8, h: 1.5,
+            walls: { top: 'aussen', left: 'none', right: 'none', bottom: 'none' },
+            doors: [],
+            windows: [{ edge: 'top', offset: 1.2, width: 2.4, brh: 0.0 }],
+            fixtures: []
+          }
+        ]
+      },
+
+      we_3zi: {
+        id: 'we_3zi',
+        name: 'WE-Typ B · 3-Zi-Familienwohnung',
+        areaLabel: '89,4 m²',
+        width: 11.0,
+        height: 9.3,
+        indoorHeight: 7.8,
+        rooms: [
+          {
+            id: 'r3_kueche',
+            rawName: 'W02.02 Küche',
+            type: 'kueche',
+            x: 0.0, y: 0.0, w: 3.6, h: 2.6,
+            walls: { top: 'trennwand', left: 'aussen', right: 'innen', bottom: 'innen' },
+            doors: [{ edge: 'bottom', offset: 2.4, width: 0.85, hingeSide: 'end', swingIn: true }],
+            windows: [{ edge: 'left', offset: 0.7, width: 1.2, brh: 1.05 }],
+            fixtures: [{ kind: 'kitchen', x: 0.05, y: 0.05, w: 3.45, h: 0.62, edge: 'top' }]
+          },
+          {
+            id: 'r3_abstell',
+            rawName: 'W02.06 HWR/Abstell',
+            type: 'abstell',
+            x: 3.6, y: 0.0, w: 2.0, h: 2.6,
+            walls: { top: 'trennwand', left: 'innen', right: 'innen', bottom: 'innen' },
+            doors: [{ edge: 'bottom', offset: 0.6, width: 0.80, hingeSide: 'start', swingIn: true }],
+            windows: [],
+            fixtures: [{ kind: 'shaft', x: 5.1, y: 0.0, w: 0.5, h: 0.5 }]
+          },
+          {
+            id: 'r3_bad',
+            rawName: 'W02.05 Bad',
+            type: 'bad',
+            x: 5.6, y: 0.0, w: 3.6, h: 2.6,
+            walls: { top: 'trennwand', left: 'innen', right: 'innen', bottom: 'innen' },
+            doors: [{ edge: 'bottom', offset: 1.4, width: 0.85, hingeSide: 'start', swingIn: true }],
+            windows: [],
+            fixtures: [
+              { kind: 'bathtub', x: 5.65, y: 0.05, w: 1.72, h: 0.75 },
+              { kind: 'shower', x: 8.2, y: 0.05, w: 0.95, h: 0.95 },
+              { kind: 'vanity', x: 5.75, y: 2.08, w: 0.80, h: 0.48, edge: 'bottom' },
+              { kind: 'wc', x: 7.55, y: 0.05, w: 0.42, h: 0.55 }
+            ]
+          },
+          {
+            id: 'r3_wc',
+            rawName: 'W02.07 Gäste-WC',
+            type: 'wc',
+            x: 9.2, y: 0.0, w: 1.8, h: 2.6,
+            walls: { top: 'trennwand', left: 'innen', right: 'trennwand', bottom: 'innen' },
+            doors: [{ edge: 'bottom', offset: 0.5, width: 0.78, hingeSide: 'end', swingIn: true }],
+            windows: [],
+            fixtures: [
+              { kind: 'wc', x: 10.2, y: 0.1, w: 0.42, h: 0.55 },
+              { kind: 'vanity', x: 9.25, y: 0.85, w: 0.40, h: 0.55, edge: 'left' }
+            ]
+          },
+          {
+            id: 'r3_flur',
+            rawName: 'W02.00 Flur',
+            type: 'flur',
+            x: 0.0, y: 2.6, w: 11.0, h: 1.4,
+            walls: { top: 'innen', left: 'aussen', right: 'trennwand', bottom: 'innen' },
+            doors: [
+              { edge: 'right', offset: 0.22, width: 0.96, hingeSide: 'start', swingIn: true, isEntry: true },
+              { edge: 'top', offset: 2.4, width: 0.85, hingeSide: 'end', swingIn: false },
+              { edge: 'top', offset: 4.2, width: 0.80, hingeSide: 'start', swingIn: false },
+              { edge: 'top', offset: 7.0, width: 0.85, hingeSide: 'start', swingIn: false },
+              { edge: 'top', offset: 9.7, width: 0.78, hingeSide: 'end', swingIn: false },
+              { edge: 'bottom', offset: 3.4, width: 0.90, hingeSide: 'end', swingIn: false },
+              { edge: 'bottom', offset: 5.5, width: 0.85, hingeSide: 'start', swingIn: false },
+              { edge: 'bottom', offset: 8.4, width: 0.85, hingeSide: 'start', swingIn: false }
+            ],
+            windows: [{ edge: 'left', offset: 0.3, width: 0.8, brh: 1.0 }],
+            fixtures: []
+          },
+          {
+            id: 'r3_wohnen',
+            rawName: 'W02.01 Wohnen/Essen',
+            type: 'wohnen',
+            x: 0.0, y: 4.0, w: 4.8, h: 3.8,
+            walls: { top: 'innen', left: 'aussen', right: 'innen', bottom: 'aussen' },
+            doors: [{ edge: 'top', offset: 3.4, width: 0.90, hingeSide: 'end', swingIn: true }],
+            windows: [
+              { edge: 'left', offset: 1.0, width: 1.6, brh: 0.90 },
+              { edge: 'bottom', offset: 1.1, width: 2.5, brh: 0.0 }
+            ],
+            fixtures: []
+          },
+          {
+            id: 'r3_kind',
+            rawName: 'W02.04 Zi. 2 (Kind/Büro)',
+            type: 'kind',
+            x: 4.8, y: 4.0, w: 2.8, h: 3.8,
+            walls: { top: 'innen', left: 'innen', right: 'innen', bottom: 'aussen' },
+            doors: [{ edge: 'top', offset: 0.7, width: 0.85, hingeSide: 'start', swingIn: true }],
+            windows: [{ edge: 'bottom', offset: 0.7, width: 1.4, brh: 0.90 }],
+            fixtures: []
+          },
+          {
+            id: 'r3_schlafen',
+            rawName: 'W02.03 Zi. 1 (Eltern)',
+            type: 'schlafen',
+            x: 7.6, y: 4.0, w: 3.4, h: 3.8,
+            walls: { top: 'innen', left: 'innen', right: 'trennwand', bottom: 'aussen' },
+            doors: [{ edge: 'top', offset: 0.8, width: 0.85, hingeSide: 'start', swingIn: true }],
+            windows: [{ edge: 'bottom', offset: 0.9, width: 1.6, brh: 0.90 }],
+            fixtures: [{ kind: 'bed', x: 9.0, y: 4.9, w: 1.95, h: 1.85, edge: 'right' }]
+          },
+          {
+            id: 'r3_balkon',
+            rawName: 'W02.08 Balkon',
+            type: 'balkon',
+            x: 0.0, y: 7.8, w: 4.8, h: 1.5,
+            walls: { top: 'aussen', left: 'none', right: 'none', bottom: 'none' },
+            doors: [],
+            windows: [{ edge: 'top', offset: 1.1, width: 2.5, brh: 0.0 }],
+            fixtures: []
+          }
+        ]
+      },
+
+      we_1zi: {
+        id: 'we_1zi',
+        name: 'WE-Typ C · 1-Zi-Apartment / Barrierefrei',
+        areaLabel: '46,3 m²',
+        width: 7.4,
+        height: 7.4,
+        indoorHeight: 6.0,
+        rooms: [
+          {
+            id: 'r1_flur',
+            rawName: 'W03.00 Eingang',
+            type: 'flur',
+            x: 0.0, y: 0.0, w: 3.6, h: 2.4,
+            walls: { top: 'trennwand', left: 'aussen', right: 'innen', bottom: 'innen' },
+            doors: [
+              { edge: 'top', offset: 1.3, width: 0.98, hingeSide: 'end', swingIn: true, isEntry: true },
+              { edge: 'right', offset: 1.15, width: 0.92, hingeSide: 'end', swingIn: false },
+              { edge: 'bottom', offset: 1.6, width: 0.92, hingeSide: 'start', swingIn: false }
+            ],
+            windows: [],
+            fixtures: []
+          },
+          {
+            id: 'r1_bad',
+            rawName: 'W03.02 Bad (Barrierefrei)',
+            type: 'bad',
+            x: 3.6, y: 0.0, w: 3.8, h: 2.4,
+            walls: { top: 'trennwand', left: 'innen', right: 'trennwand', bottom: 'innen' },
+            doors: [{ edge: 'left', offset: 1.15, width: 0.92, hingeSide: 'end', swingIn: true }],
+            windows: [],
+            fixtures: [
+              { kind: 'shaft', x: 3.6, y: 0.0, w: 0.55, h: 0.55 },
+              { kind: 'shower', x: 6.1, y: 0.05, w: 1.25, h: 1.25 },
+              { kind: 'wc', x: 4.9, y: 0.05, w: 0.45, h: 0.65 },
+              { kind: 'vanity', x: 4.5, y: 1.88, w: 0.80, h: 0.48, edge: 'bottom' }
+            ]
+          },
+          {
+            id: 'r1_wohnen',
+            rawName: 'W03.01 Wohnen/Schlafen/Kochen',
+            type: 'wohnen',
+            secondaryTypes: ['kueche'],
+            x: 0.0, y: 2.4, w: 7.4, h: 3.6,
+            walls: { top: 'innen', left: 'aussen', right: 'trennwand', bottom: 'aussen' },
+            doors: [{ edge: 'top', offset: 1.6, width: 0.92, hingeSide: 'start', swingIn: true }],
+            windows: [
+              { edge: 'bottom', offset: 0.6, width: 5.8, brh: 0.0 } // sehr große bodentiefe Glasfront -> realistische Wandknappheit!
+            ],
+            fixtures: [
+              { kind: 'kitchen', x: 0.05, y: 2.55, w: 0.62, h: 2.55, edge: 'left' },
+              { kind: 'bed', x: 5.3, y: 2.8, w: 2.0, h: 1.4, edge: 'right' }
+            ]
+          },
+          {
+            id: 'r1_balkon',
+            rawName: 'W03.03 Loggia',
+            type: 'balkon',
+            x: 1.4, y: 6.0, w: 4.6, h: 1.4,
+            walls: { top: 'aussen', left: 'none', right: 'none', bottom: 'none' },
+            doors: [],
+            windows: [{ edge: 'top', offset: 0.4, width: 3.8, brh: 0.0 }],
+            fixtures: []
+          }
+        ]
+      }
+    };
+
+    // Multi-building residential development (3 buildings, 36 units)
+    const PROJECT_BUILDINGS = [
+      {
+        name: 'Haus A',
+        subtitle: 'Nord (4 Geschosse)',
+        offsetX: 0, offsetY: 0,
+        floors: ['EG', '1. OG', '2. OG', '3. OG'],
+        floorUnits: [
+          { suffix: '01', type: 'we_2zi', mirrored: false },
+          { suffix: '02', type: 'we_3zi', mirrored: false },
+          { suffix: '03', type: 'we_2zi', mirrored: true }
+        ]
+      },
+      {
+        name: 'Haus B',
+        subtitle: 'Mitte (5 Geschosse)',
+        offsetX: 35, offsetY: 0,
+        floors: ['EG', '1. OG', '2. OG', '3. OG', '4. OG'],
+        floorUnits: [
+          { suffix: '01', type: 'we_3zi', mirrored: false },
+          { suffix: '02', type: 'we_1zi', mirrored: false },
+          { suffix: '03', type: 'we_2zi', mirrored: true }
+        ]
+      },
+      {
+        name: 'Haus C',
+        subtitle: 'Süd (3 Geschosse)',
+        offsetX: 70, offsetY: 0,
+        floors: ['EG', '1. OG', '2. OG'],
+        floorUnits: [
+          { suffix: '01', type: 'we_1zi', mirrored: false },
+          { suffix: '02', type: 'we_2zi', mirrored: false },
+          { suffix: '03', type: 'we_1zi', mirrored: true }
+        ]
+      }
+    ];
+
+    // =========================================================================
+    // 3. BAUSOLL EXTRACTION ENGINE (LIVE PARSER FOR TEXT + CSV)
+    // =========================================================================
+    function normalizeRoomKey(raw) {
+      const s = (raw || '').toLowerCase().trim();
+      if (/wohn|essen|studio/.test(s)) return 'wohnen';
+      if (/küch|kuech|koch/.test(s)) return 'kueche';
+      if (/schlaf|eltern/.test(s)) return 'schlafen';
+      if (/kind|büro|buero|arbeit|gast|zimmer\s*2/.test(s)) return 'kind';
+      if (/gäste-?wc|gaeste-?wc|^wc$/.test(s)) return 'wc';
+      if (/bad|dusch/.test(s)) return 'bad';
+      if (/flur|diele|eingang|korridor/.test(s)) return 'flur';
+      if (/abstell|hwr|hauswirtschaft|kammer/.test(s)) return 'abstell';
+      if (/balkon|loggia|terrasse/.test(s)) return 'balkon';
+      return null;
+    }
+
+    function parseGermanFloat(str, fallback) {
+      if (!str) return fallback;
+      const v = parseFloat(str.replace(',', '.'));
+      return Number.isFinite(v) ? v : fallback;
+    }
+
+    function extractBausoll(text, csv, enforceDin) {
+      const lower = (text || '').toLowerCase();
+      const barrierefrei = /18040|barrierefrei|rollstuhl/.test(lower);
+      const jaloGlobal = /jalousietaster|elektrische\s+(raffstore|rolll[äa]den)|raffstore/.test(lower) && !/nicht im grundpaket/.test(lower);
+
+      let standardClass = 'AW1';
+      if (/aw\s*3|ausstattungswert\s*2[–-]3|ausstattungswert\s*3|komfort/.test(lower)) standardClass = 'AW2-3';
+      else if (/aw\s*2|ausstattungswert\s*2/.test(lower)) standardClass = 'AW2';
+
+      // Extract heights from prose
+      const swMatch = text.match(/(?:lichtschalter|schalter(?:höhe|\s*\/\s*taster)?)[^\n\r]{0,35}?(\d[.,]\d{2})\s*m/i);
+      const sdMatch = text.match(/steckdosen\s+allgemein[^\n\r]{0,35}?(\d[.,]\d{2})\s*m/i);
+      const wtMatch = text.match(/(?:arbeitsplatte|waschtisch)[^\n\r]{0,45}?(\d[.,]\d{2})\s*m/i);
+      const cornerMatch = text.match(/eckabstand[^\n\r]{0,45}?(\d[.,]\d{2})\s*m/i);
+
+      const switchH = parseGermanFloat(swMatch && swMatch[1], barrierefrei ? 0.85 : 1.05);
+      const socketH = parseGermanFloat(sdMatch && sdMatch[1], barrierefrei ? 0.85 : 0.30);
+      const worktopH = parseGermanFloat(wtMatch && wtMatch[1], barrierefrei ? 0.95 : 1.15);
+      const cornerMargin = parseGermanFloat(cornerMatch && cornerMatch[1], barrierefrei ? 0.50 : 0.25);
+
+      const partyWallPolicy = /wohnungstrennw[äa]nd[^\n\r]*verboten|komplett\s*sperren/.test(lower)
+        ? 'forbid'
+        : 'avoid_with_acoustic_box';
+
+      const rooms = {};
+      const conflicts = [];
+
+      // Initialize from DIN baseline
+      Object.keys(DIN_18015_2_MIN).forEach(k => {
+        rooms[k] = {
+          ...DIN_18015_2_MIN[k],
+          specials: [...DIN_18015_2_MIN[k].specials],
+          source: 'DIN_FALLBACK',
+          sourceQuote: 'DIN 18015-2 Mindestausstattung (Fallback)',
+          confidence: 0.85,
+          dinDeficit: false
+        };
+      });
+
+      // Parse CSV / TSV table
+      const lines = (csv || '').split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+      lines.forEach((line, idx) => {
+        if (idx === 0 && /raum/i.test(line)) return; // header
+        const sep = line.includes(';') ? ';' : (line.includes('\t') ? '\t' : ',');
+        const cols = line.split(sep).map(c => c.trim());
+        const key = normalizeRoomKey(cols[0]);
+        if (!key) return;
+
+        const rawSockets = parseInt(cols[1], 10);
+        const rawLights = parseInt(cols[2], 10);
+        const rawSwitches = parseInt(cols[3], 10);
+        const rawData = parseInt(cols[4], 10);
+        const rawSpecials = (cols[5] || '')
+          .split(/[,+]/)
+          .map(s => s.trim())
+          .filter(Boolean)
+          .map(s => s
+            .replace(/geschirrspueler/i, 'Geschirrspüler')
+            .replace(/kuehlschrank/i, 'Kühlschrank')
+            .replace(/handtuchheizkoerper/i, 'Handtuchheizkörper')
+          );
+
+        const din = DIN_18015_2_MIN[key];
+        let sockets = Number.isFinite(rawSockets) ? rawSockets : din.sockets;
+        let lights = Number.isFinite(rawLights) ? rawLights : din.lights;
+        let switches = Number.isFinite(rawSwitches) ? rawSwitches : din.switches;
+        let dataTv = Number.isFinite(rawData) ? rawData : din.dataTv;
+
+        let dinDeficit = false;
+        if (sockets < din.sockets) {
+          dinDeficit = true;
+          conflicts.push({
+            scope: ROOM_TYPE_LABELS[key],
+            severity: enforceDin ? 'warning' : 'error',
+            message: `Raumbuch fordert ${sockets} Steckdose(n), unterschreitet DIN 18015-2 Mindestausstattung (min. ${din.sockets}).${enforceDin ? ' Automatisch auf DIN-Minimum angehoben.' : ''}`
+          });
+          if (enforceDin) sockets = din.sockets;
+        }
+        if (lights < din.lights) {
+          conflicts.push({
+            scope: ROOM_TYPE_LABELS[key],
+            severity: 'warning',
+            message: `Brennstellen (${lights}) unter DIN 18015-2 (${din.lights}).${enforceDin ? ' Auf DIN-Minimum angehoben.' : ''}`
+          });
+          if (enforceDin) lights = din.lights;
+        }
+
+        // Add Jalousietaster if global prose demands it in living/bed rooms
+        const specials = [...rawSpecials];
+        if (jaloGlobal && ['wohnen', 'schlafen', 'kind'].includes(key) && !specials.some(s => /jalousie/i.test(s))) {
+          specials.push('Jalousietaster');
+        }
+
+        rooms[key] = {
+          sockets,
+          lights,
+          switches,
+          dataTv,
+          specials,
+          source: 'RAUMBUCH_CSV',
+          sourceQuote: `Raumbuch Zeile ${idx + 1}: "${line}"`,
+          confidence: 0.97,
+          dinDeficit
+        };
+      });
+
+      // Check prose overrides like "Wohnzimmer: 10 Steckdosen"
+      const proseOverrideRegex = /(wohnzimmer|wohnen|küche|kueche|schlafzimmer|schlafen|bad|flur)\s*[:\-]\s*(\d+)\s*steckdosen/gi;
+      let m;
+      while ((m = proseOverrideRegex.exec(text)) !== null) {
+        const key = normalizeRoomKey(m[1]);
+        const val = parseInt(m[2], 10);
+        if (key && Number.isFinite(val) && rooms[key]) {
+          if (rooms[key].sockets !== val) {
+            conflicts.push({
+              scope: ROOM_TYPE_LABELS[key],
+              severity: 'warning',
+              message: `Abweichung Fließtext (${val} SD) vs. Raumbuch (${rooms[key].sockets} SD) – Höherwertiger Wert (${Math.max(val, rooms[key].sockets)}) übernommen.`
+            });
+            rooms[key].sockets = Math.max(val, rooms[key].sockets);
+            rooms[key].source = 'TEXT_AND_CSV';
+          }
+        }
+      }
+
+      return {
+        project_meta: {
+          standard_class: standardClass,
+          barrierefrei_din18040: barrierefrei,
+          jalo_taster_required: jaloGlobal,
+          heights_m: {
+            switch: switchH,
+            socket_general: socketH,
+            socket_worktop: worktopH,
+            wall_light_bath: 1.95
+          },
+          corner_margin_m: cornerMargin,
+          party_wall_policy: partyWallPolicy
+        },
+        rooms,
+        conflicts
+      };
+    }
+
+    // =========================================================================
+    // 4. GEOMETRY & NORM-BASED PLACEMENT ENGINE (DETERMINISTIC)
+    // =========================================================================
+    function cloneFloorplan(fp, mirrored) {
+      const copy = JSON.parse(JSON.stringify(fp));
+      if (!mirrored) return copy;
+      const W = copy.width;
+      copy.rooms.forEach(r => {
+        r.x = +(W - (r.x + r.w)).toFixed(3);
+        // Swap left/right walls
+        const oldLeft = r.walls.left;
+        r.walls.left = r.walls.right;
+        r.walls.right = oldLeft;
+
+        r.doors.forEach(d => {
+          if (d.edge === 'left') d.edge = 'right';
+          else if (d.edge === 'right') d.edge = 'left';
+          else {
+            // top/bottom: mirror offset & hingeSide
+            d.offset = +(r.w - (d.offset + d.width)).toFixed(3);
+            d.hingeSide = d.hingeSide === 'start' ? 'end' : 'start';
+          }
+        });
+        r.windows.forEach(w => {
+          if (w.edge === 'left') w.edge = 'right';
+          else if (w.edge === 'right') w.edge = 'left';
+          else {
+            w.offset = +(r.w - (w.offset + w.width)).toFixed(3);
+          }
+        });
+        r.fixtures.forEach(f => {
+          f.x = +(W - (f.x + f.w)).toFixed(3);
+          if (f.edge === 'left') f.edge = 'right';
+          else if (f.edge === 'right') f.edge = 'left';
+        });
+      });
+      return copy;
+    }
+
+    // Helper: map edge name + distance t along edge to (x, y) & inward normal (nx, ny)
+    function edgePoint(room, edge, t) {
+      if (edge === 'top')    return { x: room.x + t, y: room.y,          nx: 0,  ny: 1,  len: room.w };
+      if (edge === 'bottom') return { x: room.x + t, y: room.y + room.h, nx: 0,  ny: -1, len: room.w };
+      if (edge === 'left')   return { x: room.x,     y: room.y + t,      nx: 1,  ny: 0,  len: room.h };
+      if (edge === 'right')  return { x: room.x + room.w, y: room.y + t, nx: -1, ny: 0,  len: room.h };
+      return { x: room.x, y: room.y, nx: 0, ny: 0, len: 0 };
+    }
+
+    function edgeLength(room, edge) {
+      return (edge === 'top' || edge === 'bottom') ? room.w : room.h;
+    }
+
+    function distPointToRect(px, py, rect) {
+      const dx = Math.max(rect.x - px, 0, px - (rect.x + rect.w));
+      const dy = Math.max(rect.y - py, 0, py - (rect.y + rect.h));
+      return Math.hypot(dx, dy);
+    }
+
+    function subtractIntervals(base, blocked) {
+      let result = [...base];
+      blocked.forEach(([b0, b1]) => {
+        const next = [];
+        result.forEach(([a0, a1]) => {
+          if (b1 <= a0 || b0 >= a1) {
+            next.push([a0, a1]);
+          } else {
+            if (b0 > a0) next.push([a0, b0]);
+            if (b1 < a1) next.push([b1, a1]);
+          }
+        });
+        result = next;
+      });
+      return result.filter(([a, b]) => b - a > 0.08);
+    }
+
+    // Compute usable wall intervals on an edge for sockets (DIN 18015-3, DIN VDE 0100-701, DIN 18040-2)
+    function computeUsableWallIntervals(room, edge, bausoll, opts, forHeight) {
+      const wType = room.walls[edge];
+      if (!wType || wType === 'none') return [];
+      if (opts.forbidPartyWall && wType === 'trennwand') return [];
+
+      const len = edgeLength(room, edge);
+      const margin = bausoll.project_meta.corner_margin_m;
+      if (len <= 2 * margin + 0.05) return [];
+
+      const blocked = [];
+
+      // Doors
+      room.doors.filter(d => d.edge === edge).forEach(d => {
+        blocked.push([d.offset - 0.25, d.offset + d.width + 0.25]);
+      });
+
+      // Windows
+      room.windows.filter(w => w.edge === edge).forEach(w => {
+        const isFloorToCeiling = w.brh < 0.45;
+        const hitsHeight = forHeight > (w.brh - 0.10);
+        if (isFloorToCeiling || hitsHeight || opts.blockUnderWindow) {
+          blocked.push([w.offset - 0.12, w.offset + w.width + 0.12]);
+        }
+      });
+
+      // Shafts & Kitchen counter (excluded from general 0.30m sockets)
+      room.fixtures.forEach(f => {
+        if (f.kind === 'shaft' || f.kind === 'kitchen' || f.kind === 'bathtub' || f.kind === 'shower') {
+          // Sample along edge to find blocked segments
+          const pad = (f.kind === 'bathtub' || f.kind === 'shower') ? 0.62 : 0.08;
+          let inBlock = false;
+          let startT = 0;
+          const step = 0.05;
+          for (let t = 0; t <= len + 0.001; t += step) {
+            const pt = edgePoint(room, edge, Math.min(t, len));
+            const d = distPointToRect(pt.x, pt.y, f);
+            if (d <= pad && !inBlock) {
+              inBlock = true;
+              startT = Math.max(0, t - step);
+            } else if (d > pad && inBlock) {
+              inBlock = false;
+              blocked.push([startT, Math.min(len, t)]);
+            }
+          }
+          if (inBlock) blocked.push([startT, len]);
+        }
+      });
+
+      return subtractIntervals([[margin, len - margin]], blocked);
+    }
+
+    function runPlacementEngine(floorplanId, bausoll, opts = {}) {
+      const baseFp = FLOORPLANS[floorplanId];
+      const fp = cloneFloorplan(baseFp, !!opts.mirrored);
+      const meta = bausoll.project_meta;
+      const devices = [];
+      const conflicts = [];
+      const usableSegments = []; // for visual overlay
+      const wetZones = []; // for DIN VDE 0100-701 overlay
+
+      let devSeq = 1;
+      const addDevice = (d) => {
+        devices.push({
+          id: `EL-${String(devSeq++).padStart(3, '0')}`,
+          ...d,
+          x: +d.x.toFixed(2),
+          y: +d.y.toFixed(2),
+          z: +d.z.toFixed(2)
+        });
+      };
+
+      fp.rooms.forEach(room => {
+        const spec = bausoll.rooms[room.type] || DIN_18015_2_MIN.wohnen;
+        const wallPrefOrder = ['innen', 'aussen', 'trennwand'];
+
+        // Record wet zones for Bad (DIN VDE 0100-701: Zone 0/1 = tub/shower, Zone 2 = +0.60m)
+        if (room.type === 'bad') {
+          room.fixtures.filter(f => f.kind === 'bathtub' || f.kind === 'shower').forEach(f => {
+            wetZones.push({
+              roomId: room.id,
+              kind: f.kind,
+              x: f.x, y: f.y, w: f.w, h: f.h,
+              zone2: {
+                x: Math.max(room.x, f.x - 0.60),
+                y: Math.max(room.y, f.y - 0.60),
+                w: Math.min(room.x + room.w, f.x + f.w + 0.60) - Math.max(room.x, f.x - 0.60),
+                h: Math.min(room.y + room.h, f.y + f.h + 0.60) - Math.max(room.y, f.y - 0.60)
+              }
+            });
+          });
+        }
+
+        // Compute usable segments on all 4 edges for visual overlay & socket placement
+        const roomUsableByEdge = {};
+        ['top', 'bottom', 'left', 'right'].forEach(edge => {
+          const segs = computeUsableWallIntervals(room, edge, bausoll, opts, meta.heights_m.socket_general);
+          roomUsableByEdge[edge] = segs;
+          segs.forEach(([t0, t1]) => {
+            const p0 = edgePoint(room, edge, t0);
+            const p1 = edgePoint(room, edge, t1);
+            usableSegments.push({ roomId: room.id, edge, wallType: room.walls[edge], x1: p0.x, y1: p0.y, x2: p1.x, y2: p1.y });
+          });
+        });
+
+        // --- A. CEILING LIGHTS (Brennstellen) & RWM (DIN 14676) ---
+        if (room.type === 'balkon') {
+          // Außenwandleuchte + Außensteckdose IP44 beside balcony door
+          const win = room.windows[0];
+          const tLight = win ? Math.max(0.35, win.offset - 0.35) : room.w * 0.3;
+          const pL = edgePoint(room, 'top', tLight);
+          addDevice({
+            category: 'light', code: 'WL-IP44', label: 'Außenwandleuchte IP44',
+            roomId: room.id, roomName: room.rawName, roomType: room.type,
+            x: pL.x, y: pL.y, z: 2.05, nx: pL.nx, ny: pL.ny,
+            wallType: 'aussen', circuit: 'SK-LICHT-WE',
+            rule: 'DIN 18015-2 Balkon · Wandleuchte geschützt neben Balkontür'
+          });
+          const tSd = win ? Math.min(room.w - 0.35, win.offset + win.width + 0.35) : room.w * 0.7;
+          const pS = edgePoint(room, 'top', tSd);
+          addDevice({
+            category: 'socket', code: 'SD-IP44', label: 'Außensteckdose IP44 (schaltbar)',
+            gangs: 1,
+            roomId: room.id, roomName: room.rawName, roomType: room.type,
+            x: pS.x, y: pS.y, z: meta.heights_m.socket_general, nx: pS.nx, ny: pS.ny,
+            wallType: 'aussen', circuit: 'SK-BALKON-FI',
+            rule: 'DIN 18015-2 Balkon · Feuchtraumsteckdose IP44, von innen abschaltbar'
+          });
+          return;
+        }
+
+        const ceilingLights = room.type === 'bad' ? Math.max(1, spec.lights - 1) : spec.lights;
+        for (let i = 0; i < ceilingLights; i++) {
+          const frac = (i + 1) / (ceilingLights + 1);
+          const lx = room.w >= room.h ? room.x + room.w * frac : room.x + room.w * 0.5;
+          const ly = room.w >= room.h ? room.y + room.h * 0.5 : room.y + room.h * frac;
+          addDevice({
+            category: 'light', code: 'L', label: 'Deckenbrennstelle',
+            roomId: room.id, roomName: room.rawName, roomType: room.type,
+            x: lx, y: ly, z: 2.60, nx: 0, ny: 0,
+            wallType: 'decke', circuit: 'SK-LICHT-WE',
+            rule: `Bausoll (${spec.lights} Brennstelle(n)) · Raumzentrum nach DIN 18015-2`
+          });
+        }
+
+        // Rauchwarnmelder (DIN 14676)
+        if (spec.specials.some(s => /rwm/i.test(s)) || ['schlafen', 'kind', 'flur'].includes(room.type)) {
+          const rx = room.x + room.w * 0.5 + (ceilingLights === 1 ? 0.55 : 0);
+          const ry = room.y + room.h * 0.5;
+          const clampedX = Math.min(room.x + room.w - 0.55, Math.max(room.x + 0.55, rx));
+          addDevice({
+            category: 'special', code: 'RWM', label: 'Rauchwarnmelder (DIN 14676)',
+            roomId: room.id, roomName: room.rawName, roomType: room.type,
+            x: clampedX, y: ry, z: 2.60, nx: 0, ny: 0,
+            wallType: 'decke', circuit: 'AUTARK-10J',
+            rule: 'DIN 14676 / LBO · Mindestabstand ≥ 0,50 m zu Wänden & Leuchten'
+          });
+        }
+
+        // --- B. LIGHT SWITCHES (Schlossseite der Tür!) ---
+        const primaryDoor = room.doors.find(d => d.isEntry) || room.doors.find(d => d.swingIn) || room.doors[0];
+        if (primaryDoor && spec.switches > 0) {
+          const len = edgeLength(room, primaryDoor.edge);
+          const lockAtStart = primaryDoor.hingeSide === 'end';
+          let tSw = lockAtStart ? (primaryDoor.offset - 0.18) : (primaryDoor.offset + primaryDoor.width + 0.18);
+          const cornerDist = Math.min(tSw, len - tSw);
+
+          let switchWarning = null;
+          if (cornerDist < meta.corner_margin_m) {
+            if (meta.barrierefrei_din18040) {
+              switchWarning = `Tür-Eckabstand (${cornerDist.toFixed(2)} m) < 0,50 m nach DIN 18040-2`;
+              conflicts.push({
+                room: room.rawName,
+                severity: 'warning',
+                norm: 'DIN 18040-2',
+                message: `Schalter an Schlossseite hat nur ${cornerDist.toFixed(2)} m Eckabstand (gefordert ≥ 0,50 m für Rollstuhlnutzer). Taster ggf. auf Nachbarwand oder Türzarge prüfen.`
+              });
+            }
+            tSw = Math.max(0.14, Math.min(len - 0.14, tSw));
+          }
+
+          // Check Bad Schutzbereich 2 for switch!
+          const pSw = edgePoint(room, primaryDoor.edge, tSw);
+          let swInWetZone = false;
+          if (room.type === 'bad') {
+            room.fixtures.filter(f => f.kind === 'bathtub' || f.kind === 'shower').forEach(f => {
+              if (distPointToRect(pSw.x, pSw.y, f) < 0.60) swInWetZone = true;
+            });
+          }
+
+          if (swInWetZone) {
+            conflicts.push({
+              room: room.rawName,
+              severity: 'error',
+              norm: 'DIN VDE 0100-701',
+              message: `Lichtschalter im Bad läge im Schutzbereich 2 (< 0,60 m zu Wanne/Dusche) – muss außen im Flur neben der Badtür platziert werden.`
+            });
+          } else {
+            const wType = room.walls[primaryDoor.edge];
+            addDevice({
+              category: 'switch',
+              code: spec.switches > 1 ? 'S/W' : 'S',
+              label: primaryDoor.isEntry ? 'Haupt-Lichtschalter / Taster (WE-Eingang)' : 'Lichtschalter (Schlossseite)',
+              roomId: room.id, roomName: room.rawName, roomType: room.type,
+              x: pSw.x, y: pSw.y, z: meta.heights_m.switch, nx: pSw.nx, ny: pSw.ny,
+              wallType: wType, circuit: 'SK-LICHT-WE',
+              warning: switchWarning,
+              rule: `DIN 18015-3 · Schlossseite der Tür (18 cm Zargenabstand), OKFF ${meta.heights_m.switch.toFixed(2)} m`
+            });
+
+            // Türsprechanlage im Flur neben WE-Eingangstür
+            if (room.type === 'flur' && spec.specials.some(s => /sprech/i.test(s))) {
+              const tInt = lockAtStart ? Math.max(0.25, tSw - 0.35) : Math.min(len - 0.25, tSw + 0.35);
+              const pInt = edgePoint(room, primaryDoor.edge, tInt);
+              addDevice({
+                category: 'special', code: 'TSA', label: spec.specials.find(s => /sprech/i.test(s)) || 'Türsprechanlage',
+                roomId: room.id, roomName: room.rawName, roomType: room.type,
+                x: pInt.x, y: pInt.y, z: meta.barrierefrei_din18040 ? 1.05 : 1.45, nx: pInt.nx, ny: pInt.ny,
+                wallType: wType, circuit: 'SK-BUS-TSA',
+                rule: 'Bausoll Flur · Wohnungsstation neben Eingangstür (OKFF 1,45 m bzw. 1,05 m barrierefrei)'
+              });
+            }
+          }
+        }
+
+        // --- C. JALOUSIETASTER BESIDE WINDOWS ---
+        const needsJalo = meta.jalo_taster_required || spec.specials.some(s => /jalousie/i.test(s));
+        if (needsJalo && ['wohnen', 'schlafen', 'kind'].includes(room.type)) {
+          room.windows.forEach((win, idx) => {
+            const len = edgeLength(room, win.edge);
+            const tJt = (win.offset + win.width + 0.22 <= len - 0.15)
+              ? win.offset + win.width + 0.22
+              : Math.max(0.18, win.offset - 0.22);
+            const pJt = edgePoint(room, win.edge, tJt);
+            addDevice({
+              category: 'switch', code: 'JT', label: `Jalousietaster Fenster ${idx + 1}`,
+              roomId: room.id, roomName: room.rawName, roomType: room.type,
+              x: pJt.x, y: pJt.y, z: meta.heights_m.switch, nx: pJt.nx, ny: pJt.ny,
+              wallType: room.walls[win.edge], circuit: 'SK-JALO-WE',
+              rule: `Bausoll (Raffstore/Rollladen) · Neben Fensteröffnung, OKFF ${meta.heights_m.switch.toFixed(2)} m`
+            });
+          });
+        }
+
+        // --- D. KITCHEN FIXTURE ZONE (Worktop Sockets + Dedicated Circuits) ---
+        const kitchenFix = room.fixtures.find(f => f.kind === 'kitchen');
+        const hasKitchen = room.type === 'kueche' || (room.secondaryTypes && room.secondaryTypes.includes('kueche'));
+        let remainingSockets = spec.sockets;
+        let remainingDataTv = spec.dataTv;
+
+        if (hasKitchen && kitchenFix) {
+          const kSpec = bausoll.rooms.kueche || DIN_18015_2_MIN.kueche;
+          const kEdge = kitchenFix.edge || 'top';
+          const isHoriz = kEdge === 'top' || kEdge === 'bottom';
+          const kStart = isHoriz ? (kitchenFix.x - room.x) : (kitchenFix.y - room.y);
+          const kLen = isHoriz ? kitchenFix.w : kitchenFix.h;
+          const kWallType = room.walls[kEdge];
+
+          // Place worktop socket groups (e.g. 2-fach + 3-fach = 5 SD) at 1.15m OKFF
+          const targetWorktopSd = room.type === 'kueche' ? spec.sockets : Math.min(4, kSpec.sockets);
+          const groupCount = targetWorktopSd >= 5 ? 3 : 2;
+          let leftSd = targetWorktopSd;
+          for (let g = 0; g < groupCount; g++) {
+            const gangs = g === groupCount - 1 ? leftSd : Math.ceil(leftSd / (groupCount - g));
+            leftSd -= gangs;
+            const t = kStart + kLen * ((g + 1) / (groupCount + 1));
+            const pt = edgePoint(room, kEdge, t);
+            addDevice({
+              category: 'socket',
+              code: gangs > 1 ? `${gangs}xSD` : 'SD',
+              label: `Arbeitsplatten-Steckdose (${gangs}-fach)`,
+              gangs,
+              roomId: room.id, roomName: room.rawName, roomType: room.type,
+              x: pt.x, y: pt.y, z: meta.heights_m.socket_worktop, nx: pt.nx, ny: pt.ny,
+              wallType: kWallType, circuit: 'SK-KUECHE-AP',
+              warning: kWallType === 'trennwand' ? 'Schallschutz-UP-Dose erforderlich (Wohnungstrennwand)' : null,
+              rule: `DIN 18015-2 Küche · Arbeitsbereich OKFF ${meta.heights_m.socket_worktop.toFixed(2)} m`
+            });
+          }
+          if (room.type === 'kueche') remainingSockets = 0;
+
+          // Dedicated kitchen appliances (Herd 3~, GSP, KS, DAH)
+          const appliances = [
+            { key: 'Herd', code: 'HAD', label: 'Herdanschlussdose 3~ 400V', z: 0.30, frac: 0.50, circuit: 'SK-HERD-3P' },
+            { key: 'Geschirrsp', code: 'GSP', label: 'Geschirrspüler (Einzelkreis)', z: 0.30, frac: 0.25, circuit: 'SK-GSP' },
+            { key: 'Kühlschrank', code: 'KS', label: 'Kühlschrank (Einzelkreis)', z: 0.30, frac: 0.82, circuit: 'SK-KS' },
+            { key: 'Dunstabzug', code: 'DAH', label: 'Dunstabzugshaube', z: 2.10, frac: 0.50, circuit: 'SK-KUECHE-AP' }
+          ];
+          appliances.forEach(ap => {
+            if (kSpec.specials.some(s => s.toLowerCase().includes(ap.key.toLowerCase().slice(0, 4)))) {
+              const t = kStart + kLen * ap.frac + (ap.code === 'DAH' ? 0.16 : 0);
+              const pt = edgePoint(room, kEdge, Math.min(kStart + kLen - 0.15, t));
+              addDevice({
+                category: 'special', code: ap.code, label: ap.label,
+                roomId: room.id, roomName: room.rawName, roomType: room.type,
+                x: pt.x, y: pt.y, z: ap.z, nx: pt.nx, ny: pt.ny,
+                wallType: kWallType, circuit: ap.circuit,
+                rule: `DIN 18015-2 Küche · Eigener Stromkreis (${ap.circuit}), OKFF ${ap.z.toFixed(2)} m`
+              });
+            }
+          });
+        }
+
+        // --- E. BATHROOM / WC VANITY ZONE (STRICT DIN VDE 0100-701 CHECK) ---
+        const vanity = room.fixtures.find(f => f.kind === 'vanity');
+        if ((room.type === 'bad' || room.type === 'wc') && vanity) {
+          const vEdge = vanity.edge || 'bottom';
+          const isHoriz = vEdge === 'top' || vEdge === 'bottom';
+          const vCenterT = isHoriz ? (vanity.x - room.x + vanity.w * 0.5) : (vanity.y - room.y + vanity.h * 0.5);
+          const pMirror = edgePoint(room, vEdge, vCenterT);
+
+          // Mirror wall light above vanity (1.95 m OKFF)
+          if (room.type === 'bad') {
+            addDevice({
+              category: 'light', code: 'WL', label: 'Spiegel-Wandleuchte (Bad)',
+              roomId: room.id, roomName: room.rawName, roomType: room.type,
+              x: pMirror.x, y: pMirror.y, z: meta.heights_m.wall_light_bath, nx: pMirror.nx, ny: pMirror.ny,
+              wallType: room.walls[vEdge], circuit: 'SK-LICHT-BAD',
+              rule: `DIN 18015-2 Bad · Spiegelbeleuchtung über Waschtisch, OKFF ${meta.heights_m.wall_light_bath.toFixed(2)} m`
+            });
+          }
+
+          // Vanity sockets beside mirror (must be OUTSIDE Schutzbereich 2 >= 0.60m!)
+          const candidates = [vCenterT - 0.45, vCenterT + 0.45];
+          const len = edgeLength(room, vEdge);
+          let chosenT = null;
+          for (const ct of candidates) {
+            if (ct < 0.18 || ct > len - 0.18) continue;
+            const pt = edgePoint(room, vEdge, ct);
+            const inWet = room.fixtures
+              .filter(f => f.kind === 'bathtub' || f.kind === 'shower')
+              .some(f => distPointToRect(pt.x, pt.y, f) < 0.60);
+            if (!inWet) { chosenT = ct; break; }
+          }
+
+          if (chosenT !== null && remainingSockets > 0) {
+            const pt = edgePoint(room, vEdge, chosenT);
+            const gangs = Math.min(remainingSockets, 2);
+            addDevice({
+              category: 'socket',
+              code: gangs > 1 ? `${gangs}xSD` : 'SD',
+              label: `Waschtisch-Steckdose (${gangs}-fach, FI 30 mA)`,
+              gangs,
+              roomId: room.id, roomName: room.rawName, roomType: room.type,
+              x: pt.x, y: pt.y, z: meta.heights_m.socket_worktop, nx: pt.nx, ny: pt.ny,
+              wallType: room.walls[vEdge], circuit: 'SK-BAD-FI30',
+              rule: `DIN VDE 0100-701 geprüft (> 0,60 m außerhalb Schutzbereich 2) · OKFF ${meta.heights_m.socket_worktop.toFixed(2)} m`
+            });
+            remainingSockets -= gangs;
+          } else if (remainingSockets > 0) {
+            conflicts.push({
+              room: room.rawName,
+              severity: 'error',
+              norm: 'DIN VDE 0100-701',
+              message: 'Keine zulässige Steckdosenposition am Waschtisch außerhalb Schutzbereich 2 gefunden.'
+            });
+          }
+
+          // Notruf Bad (DIN 18040-2)
+          if (spec.specials.some(s => /notruf/i.test(s))) {
+            const wcFix = room.fixtures.find(f => f.kind === 'wc');
+            if (wcFix) {
+              addDevice({
+                category: 'special', code: 'NR', label: 'Notruf-Zugtaster (DIN 18040-2)',
+                roomId: room.id, roomName: room.rawName, roomType: room.type,
+                x: wcFix.x + wcFix.w + 0.18, y: room.y, z: 0.85, nx: 0, ny: 1,
+                wallType: room.walls.top, circuit: 'SK-NOTRUF',
+                rule: 'DIN 18040-2 Barrierefreies Bad · Zugtaster vom WC & Boden erreichbar'
+              });
+            }
+          }
+        }
+
+        // --- F. HWR / ABSTELL SPECIAL APPLIANCES (WaMa / Trockner) ---
+        if (room.type === 'abstell') {
+          const hwrApps = spec.specials.filter(s => /wama|wasch|trockner/i.test(s));
+          hwrApps.forEach((ap, idx) => {
+            const segs = roomUsableByEdge.left.length ? { edge: 'left', seg: roomUsableByEdge.left[0] }
+              : (roomUsableByEdge.right.length ? { edge: 'right', seg: roomUsableByEdge.right[0] }
+              : (roomUsableByEdge.top.length ? { edge: 'top', seg: roomUsableByEdge.top[0] } : null));
+            if (segs) {
+              const t = segs.seg[0] + (segs.seg[1] - segs.seg[0]) * ((idx + 1) / (hwrApps.length + 1));
+              const pt = edgePoint(room, segs.edge, t);
+              const isWm = /wama|wasch/i.test(ap);
+              addDevice({
+                category: 'special', code: isWm ? 'WM' : 'TR',
+                label: isWm ? 'Waschmaschine (Einzelkreis)' : 'Wäschetrockner (Einzelkreis)',
+                roomId: room.id, roomName: room.rawName, roomType: room.type,
+                x: pt.x, y: pt.y, z: 1.05, nx: pt.nx, ny: pt.ny,
+                wallType: room.walls[segs.edge], circuit: isWm ? 'SK-WAMA' : 'SK-TROCKNER',
+                rule: 'DIN 18015-2 HWR · Eigener Stromkreis 16 A'
+              });
+            }
+          });
+        }
+
+        // --- G. BEDROOM BEDSIDE CLUSTERS ---
+        const bed = room.fixtures.find(f => f.kind === 'bed');
+        if (bed && remainingSockets >= 2) {
+          const bEdge = bed.edge || 'right';
+          const isVert = bEdge === 'left' || bEdge === 'right';
+          const bStart = isVert ? (bed.y - room.y) : (bed.x - room.x);
+          const bSpan = isVert ? bed.h : bed.w;
+          const bLen = edgeLength(room, bEdge);
+          const bWallType = room.walls[bEdge];
+          const allowBedWall = !(opts.forbidPartyWall && bWallType === 'trennwand');
+          if (allowBedWall) {
+            const sides = [Math.max(meta.corner_margin_m, bStart - 0.25), Math.min(bLen - meta.corner_margin_m, bStart + bSpan + 0.25)];
+            const perSide = remainingSockets >= 4 ? 2 : 1;
+            sides.forEach((t, idx) => {
+              if (remainingSockets <= 0) return;
+              const gangs = Math.min(perSide, remainingSockets);
+              const pt = edgePoint(room, bEdge, t);
+              addDevice({
+                category: 'socket',
+                code: gangs > 1 ? `${gangs}xSD` : 'SD',
+                label: `Nachttisch-Steckdose ${idx === 0 ? 'links' : 'rechts'} (${gangs}-fach)`,
+                gangs,
+                roomId: room.id, roomName: room.rawName, roomType: room.type,
+                x: pt.x, y: pt.y, z: meta.barrierefrei_din18040 ? meta.heights_m.socket_general : 0.65,
+                nx: pt.nx, ny: pt.ny,
+                wallType: bWallType, circuit: `SK-${room.type.toUpperCase()}`,
+                warning: bWallType === 'trennwand' ? 'Schallschutz-UP-Dose erforderlich (Wohnungstrennwand)' : null,
+                rule: 'Wohnungsbau-Regel Bettzone · Beidseitige Nachttisch-Kombination (OKFF 0,65 m)'
+              });
+              remainingSockets -= gangs;
+            });
+          }
+        }
+
+        // --- H. DISTRIBUTE REMAINING SOCKETS & MEDIA/DATA (IKT) ON USABLE WALLS ---
+        // Rank all usable segments by wall preference (innen > aussen > trennwand) then length desc
+        const candidateSegs = [];
+        ['top', 'bottom', 'left', 'right'].forEach(edge => {
+          const wType = room.walls[edge];
+          const prio = wallPrefOrder.indexOf(wType);
+          if (prio === -1) return;
+          roomUsableByEdge[edge].forEach(([t0, t1]) => {
+            candidateSegs.push({ edge, wType, prio, t0, t1, len: t1 - t0, usedPoints: [] });
+          });
+        });
+        candidateSegs.sort((a, b) => (a.prio - b.prio) || (b.len - a.len));
+
+        // 1. Place Media / TV + RJ45 cluster on best longest usable wall
+        if (remainingDataTv > 0) {
+          const bestSeg = candidateSegs.find(s => s.len >= 0.60) || candidateSegs[0];
+          if (bestSeg) {
+            const tMid = (bestSeg.t0 + bestSeg.t1) * 0.5;
+            const pt = edgePoint(room, bestSeg.edge, tMid);
+            bestSeg.usedPoints.push(tMid);
+
+            // Place Data/TV outlet
+            addDevice({
+              category: 'data',
+              code: remainingDataTv > 1 ? `${remainingDataTv}xIKT` : 'IKT',
+              label: `Multimediadose (${remainingDataTv}× RJ45 + Koax)`,
+              count: remainingDataTv,
+              roomId: room.id, roomName: room.rawName, roomType: room.type,
+              x: pt.x, y: pt.y, z: meta.heights_m.socket_general, nx: pt.nx, ny: pt.ny,
+              wallType: bestSeg.wType, circuit: 'IKT-MMV',
+              warning: bestSeg.wType === 'trennwand' ? 'Schallschutz-UP-Dose erforderlich (Wohnungstrennwand)' : null,
+              rule: `DIN 18015-2 Medienzone · Längste freie ${bestSeg.wType === 'innen' ? 'Innenwand' : 'Wand'}, OKFF ${meta.heights_m.socket_general.toFixed(2)} m`
+            });
+
+            // Pair with 2- or 3-gang media socket combo right beside IKT
+            if (remainingSockets >= 2) {
+              const gangs = remainingSockets >= 4 ? 3 : 2;
+              const tPair = (tMid + 0.28 <= bestSeg.t1) ? tMid + 0.28 : Math.max(bestSeg.t0, tMid - 0.28);
+              bestSeg.usedPoints.push(tPair);
+              const ptP = edgePoint(room, bestSeg.edge, tPair);
+              addDevice({
+                category: 'socket',
+                code: `${gangs}xSD`,
+                label: `Medien-Steckdosenkombination (${gangs}-fach)`,
+                gangs,
+                roomId: room.id, roomName: room.rawName, roomType: room.type,
+                x: ptP.x, y: ptP.y, z: meta.heights_m.socket_general, nx: ptP.nx, ny: ptP.ny,
+                wallType: bestSeg.wType, circuit: `SK-${room.type.toUpperCase()}`,
+                warning: bestSeg.wType === 'trennwand' ? 'Schallschutz-UP-Dose erforderlich (Wohnungstrennwand)' : null,
+                rule: `DIN 18015-2 Mediencluster · Direkt neben IKT-Dose, OKFF ${meta.heights_m.socket_general.toFixed(2)} m`
+              });
+              remainingSockets -= gangs;
+            }
+            remainingDataTv = 0;
+          } else {
+            conflicts.push({
+              room: room.rawName,
+              severity: 'error',
+              norm: 'DIN 18015-2',
+              message: `Keine nutzbare Wandfläche für IKT-/Multimediadose gefunden (alle Wände durch Öffnungen oder Regeln gesperrt).`
+            });
+          }
+        }
+
+        // 2. Distribute remaining general sockets across usable segments (prefer single/double outlets spaced >= 0.60 m)
+        const minSpacing = 0.65;
+        let safetyLoop = 0;
+        let partyWallUsed = false;
+
+        while (remainingSockets > 0 && safetyLoop < 30) {
+          safetyLoop++;
+          // Find segment with an available slot >= minSpacing from existing usedPoints
+          let placedHere = false;
+          for (const seg of candidateSegs) {
+            const slots = [];
+            const countSlots = Math.max(1, Math.floor(seg.len / 1.1));
+            for (let k = 0; k < countSlots; k++) {
+              const candT = seg.t0 + seg.len * ((k + 1) / (countSlots + 1));
+              const tooClose = seg.usedPoints.some(u => Math.abs(u - candT) < minSpacing);
+              if (!tooClose) slots.push(candT);
+            }
+            if (slots.length > 0) {
+              const chosenT = slots[0];
+              seg.usedPoints.push(chosenT);
+              const gangs = remainingSockets >= 2 && (candidateSegs.length <= 2 || remainingSockets >= 3) ? 2 : 1;
+              const pt = edgePoint(room, seg.edge, chosenT);
+              if (seg.wType === 'trennwand') partyWallUsed = true;
+
+              addDevice({
+                category: 'socket',
+                code: gangs > 1 ? `${gangs}xSD` : 'SD',
+                label: gangs > 1 ? `Doppel-Steckdose (${gangs}-fach)` : 'Einzel-Steckdose',
+                gangs,
+                roomId: room.id, roomName: room.rawName, roomType: room.type,
+                x: pt.x, y: pt.y, z: meta.heights_m.socket_general, nx: pt.nx, ny: pt.ny,
+                wallType: seg.wType, circuit: `SK-${room.type.toUpperCase()}`,
+                warning: seg.wType === 'trennwand'
+                  ? 'Schallschutz-UP-Dose erforderlich (Wohnungstrennwand)'
+                  : (seg.wType === 'aussen' ? 'Luftdichte UP-Dose (Außenwand)' : null),
+                rule: `DIN 18015-2/3 · Automatische Verteilung auf freier ${seg.wType === 'innen' ? 'Innenwand' : seg.wType === 'aussen' ? 'Außenwand' : 'Wohnungstrennwand'}, OKFF ${meta.heights_m.socket_general.toFixed(2)} m`
+              });
+              remainingSockets -= gangs;
+              placedHere = true;
+              break;
+            }
+          }
+          if (!placedHere) break;
+        }
+
+        const partyWallDevices = devices.filter(d => d.roomId === room.id && d.wallType === 'trennwand');
+        if (partyWallDevices.length > 0) {
+          conflicts.push({
+            room: room.rawName,
+            severity: 'warning',
+            norm: 'DIN 4109 / Schallschutz',
+            message: `${partyWallDevices.length} Auslass/Auslässe auf Wohnungstrennwand – zugelassene Schallschutz-UP-Dosen vorsehen und Versatz zur Nachbar-WE prüfen.`
+          });
+        }
+
+        if (remainingSockets > 0) {
+          conflicts.push({
+            room: room.rawName,
+            severity: 'error',
+            norm: 'Geometrie / Wandkapazität',
+            message: `${remainingSockets} geforderte Steckdose(n) konnten nicht automatisch platziert werden (zu wenig freie Wandfläche durch Fenster/Türen/Sperrregeln) – manuelle Nachbearbeitung erforderlich.`
+          });
+        }
+      });
+
+      // Compute summary counts
+      const summary = {
+        totalDevices: devices.length,
+        socketsCount: devices.filter(d => d.category === 'socket').reduce((acc, d) => acc + (d.gangs || 1), 0),
+        socketPositions: devices.filter(d => d.category === 'socket').length,
+        switchesCount: devices.filter(d => d.category === 'switch').length,
+        lightsCount: devices.filter(d => d.category === 'light').length,
+        dataCount: devices.filter(d => d.category === 'data').reduce((acc, d) => acc + (d.count || 1), 0),
+        specialsCount: devices.filter(d => d.category === 'special').length,
+        acousticBoxes: devices.filter(d => d.wallType === 'trennwand').length,
+        errors: conflicts.filter(c => c.severity === 'error').length,
+        warnings: conflicts.filter(c => c.severity === 'warning').length
+      };
+
+      return { floorplan: fp, devices, conflicts, usableSegments, wetZones, summary };
+    }
+
+    // =========================================================================
+    // 5. MULTI-BUILDING BATCH RUNNER (36 WE) & REAL IFC4 / JSON / CSV EXPORT
+    // =========================================================================
+    function runProjectBatch(bausoll, opts) {
+      const units = [];
+      let totalDevices = 0, totalSockets = 0, totalSwitches = 0, totalLights = 0, totalData = 0, totalSpecials = 0, totalAcoustic = 0, totalErrors = 0, totalWarnings = 0;
+
+      PROJECT_BUILDINGS.forEach(bldg => {
+        bldg.floors.forEach((floorName, fIdx) => {
+          const zOffset = fIdx * 3.0; // 3.00 m Geschosshöhe
+          bldg.floorUnits.forEach((u, uIdx) => {
+            const unitId = `${bldg.name.replace(/\s+/g, '')}-${floorName.replace(/\W+/g, '')}-WE${u.suffix}`;
+            const res = runPlacementEngine(u.type, bausoll, { ...opts, mirrored: u.mirrored });
+            const worldOffsetX = bldg.offsetX + uIdx * 11.5;
+            const worldOffsetY = bldg.offsetY;
+
+            const worldDevices = res.devices.map(d => ({
+              ...d,
+              unitId,
+              building: bldg.name,
+              floor: floorName,
+              worldX: +(worldOffsetX + d.x).toFixed(2),
+              worldY: +(worldOffsetY + d.y).toFixed(2),
+              worldZ: +(zOffset + d.z).toFixed(2)
+            }));
+
+            totalDevices += res.summary.totalDevices;
+            totalSockets += res.summary.socketsCount;
+            totalSwitches += res.summary.switchesCount;
+            totalLights += res.summary.lightsCount;
+            totalData += res.summary.dataCount;
+            totalSpecials += res.summary.specialsCount;
+            totalAcoustic += res.summary.acousticBoxes;
+            totalErrors += res.summary.errors;
+            totalWarnings += res.summary.warnings;
+
+            units.push({
+              unitId,
+              building: bldg.name,
+              floor: floorName,
+              floorIdx: fIdx,
+              type: u.type,
+              typeName: FLOORPLANS[u.type].name,
+              mirrored: u.mirrored,
+              summary: res.summary,
+              conflicts: res.conflicts,
+              devices: worldDevices
+            });
+          });
+        });
+      });
+
+      return {
+        units,
+        totals: {
+          unitCount: units.length,
+          totalDevices, totalSockets, totalSwitches, totalLights, totalData, totalSpecials, totalAcoustic, totalErrors, totalWarnings
+        }
+      };
+    }
+
+    function makeIfcGuid(seed) {
+      const chars = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_$';
+      let h = 2166136261;
+      for (let i = 0; i < seed.length; i++) {
+        h ^= seed.charCodeAt(i);
+        h = Math.imul(h, 16777619);
+      }
+      let out = '';
+      for (let i = 0; i < 22; i++) {
+        h = Math.imul(h ^ (i * 2654435761), 16777619) >>> 0;
+        out += chars[h % 64];
+      }
+      return out;
+    }
+
+    function generateIfc4Step(batch, bausoll) {
+      const now = new Date().toISOString().slice(0, 19);
+      const lines = [
+        'ISO-10303-21;',
+        'HEADER;',
+        "FILE_DESCRIPTION(('ViewDefinition [CoordinationView_V2.0]','Automatisiert generiertes TGA-Elektro-Teilmodell Wohnungsbau'),'2;1');",
+        `FILE_NAME('Quartier_Am_Stadtpark_TGA_Elektro.ifc','${now}',('TGA-Automatisierung Prototyp'),('Wohnungsbau BIM'),'Antigravity Bausoll-Engine 1.0','Antigravity','');`,
+        "FILE_SCHEMA(('IFC4'));",
+        'ENDSEC;',
+        'DATA;',
+        '#1=IFCPERSON($,\'TGA-Planer\',\'Automatisierung\',$,$,$,$,$);',
+        '#2=IFCORGANIZATION($,\'Wohnungsbau BIM Prototyp\',$,$,$);',
+        '#3=IFCPERSONANDORGANIZATION(#1,#2,$);',
+        '#4=IFCAPPLICATION(#2,\'1.0\',\'Bausoll-Platzierungs-Engine\',\'BPE\');',
+        `#5=IFCOWNERHISTORY(#3,#4,$,.ADDED.,$,#3,#4,${Math.floor(Date.now()/1000)});`,
+        '#6=IFCCARTESIANPOINT((0.,0.,0.));',
+        '#7=IFCDIRECTION((0.,0.,1.));',
+        '#8=IFCDIRECTION((1.,0.,0.));',
+        '#9=IFCAXIS2PLACEMENT3D(#6,#7,#8);',
+        '#10=IFCGEOMETRICREPRESENTATIONCONTEXT($,\'Model\',3,1.E-05,#9,$);',
+        '#11=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);',
+        '#12=IFCUNITASSIGNMENT((#11));',
+        `#13=IFCPROJECT('${makeIfcGuid('proj')}',#5,'Quartier Am Stadtpark - Elektro TGA','Bausoll ${bausoll.project_meta.standard_class}',$,$,$,(#10),#12);`,
+        '#14=IFCLOCALPLACEMENT($,#9);',
+        `#15=IFCSITE('${makeIfcGuid('site')}',#5,'Baufeld Nord-Mitte-Sued',$,$,#14,$,$,.ELEMENT.,$,$,$,$,$);`,
+        `#16=IFCRELAGGREGATES('${makeIfcGuid('agg-site')}',#5,$,$,#13,(#15));`
+      ];
+
+      let id = 20;
+      const bldgIds = [];
+
+      PROJECT_BUILDINGS.forEach((bldg) => {
+        const bPlace = id++;
+        const bId = id++;
+        bldgIds.push(`#${bId}`);
+        lines.push(`#${bPlace}=IFCLOCALPLACEMENT(#14,#9);`);
+        lines.push(`#${bId}=IFCBUILDING('${makeIfcGuid(bldg.name)}',#5,'${bldg.name}','${bldg.subtitle}',$,#${bPlace},$,$,.ELEMENT.,$,$,$);`);
+
+        const storeyIds = [];
+        bldg.floors.forEach((fl, fIdx) => {
+          const sPt = id++;
+          const sAx = id++;
+          const sPlace = id++;
+          const sId = id++;
+          storeyIds.push(`#${sId}`);
+          lines.push(`#${sPt}=IFCCARTESIANPOINT((0.,0.,${(fIdx * 3.0).toFixed(2)}));`);
+          lines.push(`#${sAx}=IFCAXIS2PLACEMENT3D(#${sPt},#7,#8);`);
+          lines.push(`#${sPlace}=IFCLOCALPLACEMENT(#${bPlace},#${sAx});`);
+          lines.push(`#${sId}=IFCBUILDINGSTOREY('${makeIfcGuid(bldg.name + fl)}',#5,'${bldg.name} ${fl}',$,$,#${sPlace},$,$,.ELEMENT.,${(fIdx * 3.0).toFixed(2)});`);
+
+          const storeyUnits = batch.units.filter(u => u.building === bldg.name && u.floor === fl);
+          const elemIds = [];
+
+          storeyUnits.forEach(u => {
+            u.devices.forEach(d => {
+              const pId = id++;
+              const axId = id++;
+              const plId = id++;
+              const elId = id++;
+              elemIds.push(`#${elId}`);
+
+              const ifcClass = d.category === 'socket' ? 'IFCOUTLET'
+                : d.category === 'switch' ? 'IFCSWITCHINGDEVICE'
+                : d.category === 'light' ? 'IFCLIGHTFIXTURE'
+                : d.category === 'data' ? 'IFCOUTLET'
+                : d.code === 'RWM' ? 'IFCSENSOR' : 'IFCOUTLET';
+
+              const safeLabel = `${u.unitId} | ${d.code} ${d.label}`.replace(/'/g, '');
+              const safeRule = `${d.roomName} | ${d.circuit} | OKFF ${d.z}m | ${d.rule}`.replace(/'/g, '');
+              lines.push(`#${pId}=IFCCARTESIANPOINT((${d.worldX.toFixed(2)},${d.worldY.toFixed(2)},${d.z.toFixed(2)}));`);
+              lines.push(`#${axId}=IFCAXIS2PLACEMENT3D(#${pId},#7,#8);`);
+              lines.push(`#${plId}=IFCLOCALPLACEMENT(#${sPlace},#${axId});`);
+              lines.push(`#${elId}=${ifcClass}('${makeIfcGuid(u.unitId + d.id)}',#5,'${safeLabel}','${safeRule}','${d.code}',#${plId},$,'${u.unitId}-${d.id}',.USERDEFINED.);`);
+            });
+          });
+
+          if (elemIds.length) {
+            const relId = id++;
+            lines.push(`#${relId}=IFCRELCONTAINEDINSPATIALSTRUCTURE('${makeIfcGuid('cont-' + bldg.name + fl)}',#5,$,$,(${elemIds.join(',')}),#${sId});`);
+          }
+        });
+
+        const aggId = id++;
+        lines.push(`#${aggId}=IFCRELAGGREGATES('${makeIfcGuid('agg-' + bldg.name)}',#5,$,$,#${bId},(${storeyIds.join(',')}));`);
+      });
+
+      const aggBldgs = id++;
+      lines.push(`#${aggBldgs}=IFCRELAGGREGATES('${makeIfcGuid('agg-bldgs')}',#5,$,$,#15,(${bldgIds.join(',')}));`);
+      lines.push('ENDSEC;');
+      lines.push('END-ISO-10303-21;');
+      return lines.join('\n');
+    }
+
+    function generateCsvBom(batch) {
+      const header = 'Gebaeude;Geschoss;WE_ID;WE_Typ;Gespiegelt;Raum;Bauteil_ID;Kuerzel;Bezeichnung;Anzahl_Einsaetze;Wandtyp;Stromkreis;X_m;Y_m;Z_OKFF_m;Hinweis;Norm_Regel';
+      const rows = [header];
+      batch.units.forEach(u => {
+        u.devices.forEach(d => {
+          const cnt = d.gangs || d.count || 1;
+          const cols = [
+            u.building, u.floor, u.unitId, u.typeName, u.mirrored ? 'Ja' : 'Nein',
+            d.roomName, d.id, d.code, d.label, cnt, d.wallType, d.circuit,
+            d.worldX.toFixed(2).replace('.', ','),
+            d.worldY.toFixed(2).replace('.', ','),
+            d.z.toFixed(2).replace('.', ','),
+            d.warning || '',
+            d.rule
+          ].map(v => `"${String(v).replace(/"/g, '""')}"`);
+          rows.push(cols.join(';'));
+        });
+      });
+      return '\uFEFF' + rows.join('\r\n'); // UTF-8 BOM for German Excel
+    }
+
+    // =========================================================================
+    // 6. APPLICATION STATE & RENDERING
+    // =========================================================================
+    const state = {
+      activeTab: 'bausoll',
+      bausollSubTab: 'structured',
+      scenario: 'standard',
+      unitType: 'we_2zi',
+      mirrored: false,
+      enforceDin: true,
+      showWetZones: true,
+      showUsableWalls: true,
+      blockUnderWindow: true,
+      forbidPartyWall: false,
+      buildingFilter: 'all',
+      selectedDeviceId: null,
+      bausoll: null,
+      placement: null,
+      batch: null
+    };
+
+    function showToast(msg) {
+      const el = document.getElementById('toast');
+      el.textContent = msg;
+      el.classList.remove('hidden');
+      clearTimeout(el._timer);
+      el._timer = setTimeout(() => el.classList.add('hidden'), 2600);
+    }
+
+    function downloadFile(filename, content, mimeType) {
+      const blob = new Blob([content], { type: mimeType });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    }
+
+    function recomputeAll() {
+      const text = document.getElementById('specTextInput').value;
+      const csv = document.getElementById('specCsvInput').value;
+      state.bausoll = extractBausoll(text, csv, state.enforceDin);
+
+      const opts = {
+        mirrored: state.mirrored,
+        blockUnderWindow: state.blockUnderWindow,
+        forbidPartyWall: state.forbidPartyWall
+      };
+      state.placement = runPlacementEngine(state.unitType, state.bausoll, opts);
+      state.batch = runProjectBatch(state.bausoll, {
+        blockUnderWindow: state.blockUnderWindow,
+        forbidPartyWall: state.forbidPartyWall
+      });
+
+      // Keep selection if still exists
+      if (state.selectedDeviceId && !state.placement.devices.some(d => d.id === state.selectedDeviceId)) {
+        state.selectedDeviceId = state.placement.devices[0]?.id || null;
+      } else if (!state.selectedDeviceId && state.placement.devices.length) {
+        state.selectedDeviceId = state.placement.devices[0].id;
+      }
+
+      renderBausollTab();
+      renderPlanTab();
+      renderBatchTab();
+    }
+
+    // ---- RENDER TAB 1: BAUSOLL ----
+    function renderBausollTab() {
+      const b = state.bausoll;
+      const m = b.project_meta;
+
+      const badge = document.getElementById('extractionStatusBadge');
+      const errCnt = b.conflicts.filter(c => c.severity === 'error').length;
+      const warnCnt = b.conflicts.filter(c => c.severity === 'warning').length;
+      if (errCnt > 0) {
+        badge.textContent = `${errCnt} Norm-Abweichung(en)`;
+        badge.style.color = 'var(--error)';
+        badge.style.borderColor = 'var(--error)';
+      } else if (warnCnt > 0) {
+        badge.textContent = `Validiert (${warnCnt} Hinweis${warnCnt > 1 ? 'e' : ''})`;
+        badge.style.color = 'var(--warning)';
+        badge.style.borderColor = 'var(--warning)';
+      } else {
+        badge.textContent = 'DIN 18015-2 konform';
+        badge.style.color = 'var(--success)';
+        badge.style.borderColor = 'var(--success)';
+      }
+
+      // Global params cards
+      const params = [
+        { k: 'Ausstattungsklasse', v: m.standard_class },
+        { k: 'Barrierefrei (DIN 18040-2)', v: m.barrierefrei_din18040 ? 'Ja (Eckabstand ≥ 0,50 m)' : 'Nein (Standard 0,25 m)' },
+        { k: 'Schalterhöhe OKFF', v: `${m.heights_m.switch.toFixed(2)} m` },
+        { k: 'Steckdosen allg. OKFF', v: `${m.heights_m.socket_general.toFixed(2)} m` },
+        { k: 'Arbeitsplatte / WT OKFF', v: `${m.heights_m.socket_worktop.toFixed(2)} m` },
+        { k: 'Jalousietaster', v: m.jalo_taster_required ? 'Aktiv an Fenstern' : 'Nicht aktiv' }
+      ];
+      document.getElementById('globalParamsGrid').innerHTML = params.map(p => `
+        <div class="bg-[var(--content)] border border-[var(--border)] rounded-md px-2.5 py-2">
+          <div class="text-xs text-[var(--muted-foreground)]">${p.k}</div>
+          <div class="text-xs font-semibold mono text-[var(--foreground)] mt-0.5">${p.v}</div>
+        </div>
+      `).join('');
+
+      // DIN alerts
+      const alertsBox = document.getElementById('dinAlertsBox');
+      if (b.conflicts.length === 0) {
+        alertsBox.innerHTML = '';
+      } else {
+        alertsBox.innerHTML = b.conflicts.map(c => {
+          const colorVar = c.severity === 'error' ? 'var(--error)' : 'var(--warning)';
+          return `
+            <div class="text-xs px-2.5 py-2 rounded-md border flex items-start gap-2" style="border-color: ${colorVar}; background: color-mix(in srgb, ${colorVar} 10%, transparent);">
+              <span class="font-semibold shrink-0" style="color: ${colorVar};">${c.scope}:</span>
+              <span class="text-[var(--foreground)]">${c.message}</span>
+            </div>
+          `;
+        }).join('');
+      }
+
+      // Room Table
+      const tbody = document.getElementById('bausollTableBody');
+      tbody.innerHTML = Object.keys(ROOM_TYPE_LABELS).map(key => {
+        const r = b.rooms[key];
+        const din = DIN_18015_2_MIN[key];
+        const below = r.sockets < din.sockets;
+        return `
+          <tr class="hover:bg-[var(--content)]">
+            <td class="py-1.5 px-2.5 font-medium text-[var(--foreground)]">${ROOM_TYPE_LABELS[key]}</td>
+            <td class="py-1.5 px-2 text-right mono font-semibold" style="color: ${below ? 'var(--error)' : 'var(--foreground)'};">${r.sockets}</td>
+            <td class="py-1.5 px-2 text-right mono text-[var(--muted-foreground)]">${din.sockets}</td>
+            <td class="py-1.5 px-2 text-right mono">${r.lights}</td>
+            <td class="py-1.5 px-2 text-right mono">${r.dataTv}</td>
+            <td class="py-1.5 px-2.5 text-[var(--muted-foreground)]">${r.specials.length ? r.specials.join(', ') : '–'}</td>
+          </tr>
+        `;
+      }).join('');
+
+      document.getElementById('extractedJsonPre').textContent = JSON.stringify(b, null, 2);
+      document.getElementById('llmPromptPre').textContent = PRODUCTION_LLM_PROMPT;
+    }
+
+    // ---- RENDER TAB 2: SVG FLOORPLAN & INSPECTOR ----
+    function renderPlanTab() {
+      const p = state.placement;
+      const fp = p.floorplan;
+      const m = state.bausoll.project_meta;
+
+      document.getElementById('planTitleText').textContent = `${fp.name} (${fp.areaLabel})${state.mirrored ? ' · Gespiegelt' : ''}`;
+      document.getElementById('planNormBadge').textContent = `${m.standard_class}${m.barrierefrei_din18040 ? ' · DIN 18040-2' : ''} · OKFF S=${m.heights_m.switch.toFixed(2)}m / SD=${m.heights_m.socket_general.toFixed(2)}m`;
+      document.getElementById('planSummaryCounters').innerHTML = `
+        <span><strong>${p.summary.socketsCount}</strong> Steckdosen (${p.summary.socketPositions} Pos.)</span>
+        <span><strong>${p.summary.switchesCount}</strong> Schalter/JT</span>
+        <span><strong>${p.summary.lightsCount}</strong> Licht</span>
+        <span><strong>${p.summary.dataCount}</strong> IKT</span>
+        <span><strong>${p.summary.specialsCount}</strong> Sonder</span>
+      `;
+
+      // SVG coordinate transform (meters -> pixels)
+      const pad = 54;
+      const scale = 72; // 72 px per meter
+      const svgW = Math.round(fp.width * scale + pad * 2);
+      const svgH = Math.round(fp.height * scale + pad * 2);
+      const svg = document.getElementById('floorplanSvg');
+      svg.setAttribute('viewBox', `0 0 ${svgW} ${svgH}`);
+
+      const sx = (x) => +(pad + x * scale).toFixed(1);
+      const sy = (y) => +(pad + y * scale).toFixed(1);
+
+      let out = [];
+
+      // Defs for wet zone hatch pattern
+      out.push(`
+        <defs>
+          <pattern id="wetHatch" width="8" height="8" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+            <line x1="0" y1="0" x2="0" y2="8" stroke="var(--error)" stroke-width="1.5" stroke-opacity="0.38" />
+          </pattern>
+        </defs>
+      `);
+
+      // Overall dimensions (top & left)
+      out.push(`
+        <g stroke="var(--muted-foreground)" stroke-width="1" opacity="0.65">
+          <line x1="${sx(0)}" y1="${sy(0) - 24}" x2="${sx(fp.width)}" y2="${sy(0) - 24}" />
+          <line x1="${sx(0)}" y1="${sy(0) - 30}" x2="${sx(0)}" y2="${sy(0) - 18}" />
+          <line x1="${sx(fp.width)}" y1="${sy(0) - 30}" x2="${sx(fp.width)}" y2="${sy(0) - 18}" />
+          <line x1="${sx(0) - 24}" y1="${sy(0)}" x2="${sx(0) - 24}" y2="${sy(fp.indoorHeight)}" />
+          <line x1="${sx(0) - 30}" y1="${sy(0)}" x2="${sx(0) - 18}" y2="${sy(0)}" />
+          <line x1="${sx(0) - 30}" y1="${sy(fp.indoorHeight)}" x2="${sx(0) - 18}" y2="${sy(fp.indoorHeight)}" />
+        </g>
+        <text x="${sx(fp.width / 2)}" y="${sy(0) - 30}" text-anchor="middle" fill="var(--muted-foreground)" font-size="12" class="mono">${fp.width.toFixed(2)} m</text>
+        <text x="${sx(0) - 30}" y="${sy(fp.indoorHeight / 2)}" text-anchor="middle" fill="var(--muted-foreground)" font-size="12" class="mono" transform="rotate(-90 ${sx(0) - 30} ${sy(fp.indoorHeight / 2)})">${fp.indoorHeight.toFixed(2)} m</text>
+      `);
+
+      // 1. Rooms fills & labels
+      fp.rooms.forEach(r => {
+        const isBalcony = r.type === 'balkon';
+        const area = (r.w * r.h).toFixed(1).replace('.', ',');
+        out.push(`
+          <rect x="${sx(r.x)}" y="${sy(r.y)}" width="${(r.w * scale).toFixed(1)}" height="${(r.h * scale).toFixed(1)}"
+            fill="${isBalcony ? 'color-mix(in srgb, var(--chart-3) 7%, var(--card))' : 'var(--card)'}"
+            stroke="var(--border)" stroke-width="1" ${isBalcony ? 'stroke-dasharray="5 4"' : ''} />
+        `);
+
+        // Room label (avoid covering center light by shifting slightly up)
+        const cx = sx(r.x + r.w / 2);
+        const cy = sy(r.y + r.h / 2) - (r.h > 2.2 ? 18 : 6);
+        out.push(`
+          <text x="${cx}" y="${cy}" text-anchor="middle" fill="var(--foreground)" font-size="12" font-weight="600" opacity="0.82">${ROOM_TYPE_LABELS[r.type] || r.rawName}</text>
+          <text x="${cx}" y="${cy + 14}" text-anchor="middle" fill="var(--muted-foreground)" font-size="12" class="mono" opacity="0.75">${area} m²</text>
+        `);
+      });
+
+      // 2. Architectural Fixtures (kitchen counter, bathtub, shower, vanity, WC, bed, shaft)
+      fp.rooms.forEach(r => {
+        r.fixtures.forEach(f => {
+          const fx = sx(f.x), fy = sy(f.y), fw = f.w * scale, fh = f.h * scale;
+          if (f.kind === 'shaft') {
+            out.push(`
+              <rect x="${fx}" y="${fy}" width="${fw}" height="${fh}" fill="var(--border)" stroke="var(--muted-foreground)" stroke-width="1.2" />
+              <line x1="${fx}" y1="${fy}" x2="${fx + fw}" y2="${fy + fh}" stroke="var(--muted-foreground)" stroke-width="1" />
+              <line x1="${fx + fw}" y1="${fy}" x2="${fx}" y2="${fy + fh}" stroke="var(--muted-foreground)" stroke-width="1" />
+            `);
+          } else if (f.kind === 'kitchen') {
+            out.push(`
+              <rect x="${fx}" y="${fy}" width="${fw}" height="${fh}" fill="color-mix(in srgb, var(--muted-foreground) 12%, transparent)" stroke="var(--muted-foreground)" stroke-width="1.2" />
+              <text x="${fx + fw / 2}" y="${fy + fh / 2 + 4}" text-anchor="middle" fill="var(--muted-foreground)" font-size="12">Küchenzeile</text>
+            `);
+          } else if (f.kind === 'bathtub') {
+            out.push(`
+              <rect x="${fx}" y="${fy}" width="${fw}" height="${fh}" rx="6" fill="color-mix(in srgb, var(--chart-1) 12%, transparent)" stroke="var(--muted-foreground)" stroke-width="1.2" />
+              <rect x="${fx + 6}" y="${fy + 6}" width="${fw - 12}" height="${fh - 12}" rx="10" fill="none" stroke="var(--muted-foreground)" stroke-width="1" opacity="0.7" />
+            `);
+          } else if (f.kind === 'shower') {
+            out.push(`
+              <rect x="${fx}" y="${fy}" width="${fw}" height="${fh}" fill="color-mix(in srgb, var(--chart-1) 12%, transparent)" stroke="var(--muted-foreground)" stroke-width="1.2" />
+              <line x1="${fx}" y1="${fy}" x2="${fx + fw}" y2="${fy + fh}" stroke="var(--muted-foreground)" stroke-width="0.9" stroke-dasharray="3 3" />
+              <line x1="${fx + fw}" y1="${fy}" x2="${fx}" y2="${fy + fh}" stroke="var(--muted-foreground)" stroke-width="0.9" stroke-dasharray="3 3" />
+            `);
+          } else if (f.kind === 'vanity') {
+            out.push(`
+              <rect x="${fx}" y="${fy}" width="${fw}" height="${fh}" rx="4" fill="color-mix(in srgb, var(--muted-foreground) 14%, transparent)" stroke="var(--muted-foreground)" stroke-width="1.1" />
+              <ellipse cx="${fx + fw / 2}" cy="${fy + fh / 2}" rx="${fw * 0.3}" ry="${fh * 0.28}" fill="none" stroke="var(--muted-foreground)" stroke-width="1" />
+            `);
+          } else if (f.kind === 'wc') {
+            out.push(`
+              <rect x="${fx}" y="${fy}" width="${fw}" height="${fh}" rx="8" fill="color-mix(in srgb, var(--muted-foreground) 12%, transparent)" stroke="var(--muted-foreground)" stroke-width="1.1" />
+            `);
+          } else if (f.kind === 'bed') {
+            out.push(`
+              <rect x="${fx}" y="${fy}" width="${fw}" height="${fh}" rx="3" fill="color-mix(in srgb, var(--muted-foreground) 7%, transparent)" stroke="var(--muted-foreground)" stroke-width="1" stroke-dasharray="4 3" />
+              <text x="${fx + fw / 2}" y="${fy + fh / 2 + 4}" text-anchor="middle" fill="var(--muted-foreground)" font-size="12" opacity="0.75">Bettzone</text>
+            `);
+          }
+        });
+      });
+
+      // 3. Wet Zones Overlay (DIN VDE 0100-701 Schutzbereich 2)
+      if (state.showWetZones) {
+        p.wetZones.forEach(z => {
+          const z2 = z.zone2;
+          out.push(`
+            <rect x="${sx(z2.x)}" y="${sy(z2.y)}" width="${(z2.w * scale).toFixed(1)}" height="${(z2.h * scale).toFixed(1)}"
+              fill="url(#wetHatch)" stroke="var(--error)" stroke-width="1.2" stroke-dasharray="4 3" />
+          `);
+        });
+      }
+
+      // 4. Walls (distinct thickness & color for Außenwand / Wohnungstrennwand / Innenwand)
+      fp.rooms.forEach(r => {
+        const edges = [
+          { name: 'top',    x1: r.x, y1: r.y, x2: r.x + r.w, y2: r.y },
+          { name: 'bottom', x1: r.x, y1: r.y + r.h, x2: r.x + r.w, y2: r.y + r.h },
+          { name: 'left',   x1: r.x, y1: r.y, x2: r.x, y2: r.y + r.h },
+          { name: 'right',  x1: r.x + r.w, y1: r.y, x2: r.x + r.w, y2: r.y + r.h }
+        ];
+        edges.forEach(e => {
+          const wt = r.walls[e.name];
+          if (!wt || wt === 'none') return;
+          const strokeCol = wt === 'trennwand' ? 'var(--warning)' : 'var(--foreground)';
+          const strokeW = wt === 'aussen' ? 5 : (wt === 'trennwand' ? 5 : 2.5);
+          out.push(`<line x1="${sx(e.x1)}" y1="${sy(e.y1)}" x2="${sx(e.x2)}" y2="${sy(e.y2)}" stroke="${strokeCol}" stroke-width="${strokeW}" stroke-linecap="square" />`);
+        });
+      });
+
+      // 5. Usable Wall Zones Overlay
+      if (state.showUsableWalls) {
+        p.usableSegments.forEach(seg => {
+          out.push(`
+            <line x1="${sx(seg.x1)}" y1="${sy(seg.y1)}" x2="${sx(seg.x2)}" y2="${sy(seg.y2)}"
+              stroke="var(--success)" stroke-width="3.5" stroke-opacity="0.55" stroke-linecap="round" />
+          `);
+        });
+      }
+
+      // 6. Doors (with swing arc!) & Windows
+      fp.rooms.forEach(r => {
+        r.windows.forEach(w => {
+          const p0 = edgePoint(r, w.edge, w.offset);
+          const p1 = edgePoint(r, w.edge, w.offset + w.width);
+          out.push(`
+            <line x1="${sx(p0.x)}" y1="${sy(p0.y)}" x2="${sx(p1.x)}" y2="${sy(p1.y)}" stroke="var(--card)" stroke-width="6" />
+            <line x1="${sx(p0.x)}" y1="${sy(p0.y)}" x2="${sx(p1.x)}" y2="${sy(p1.y)}" stroke="var(--chart-4)" stroke-width="${w.brh < 0.45 ? 3.5 : 2.2}" />
+          `);
+        });
+
+        r.doors.forEach(d => {
+          const p0 = edgePoint(r, d.edge, d.offset);
+          const p1 = edgePoint(r, d.edge, d.offset + d.width);
+          // Clear wall opening
+          out.push(`<line x1="${sx(p0.x)}" y1="${sy(p0.y)}" x2="${sx(p1.x)}" y2="${sy(p1.y)}" stroke="var(--card)" stroke-width="6.5" />`);
+
+          // Draw door leaf + quarter-circle swing arc only on swingIn side to avoid double drawing
+          if (d.swingIn) {
+            const hinge = d.hingeSide === 'start' ? p0 : p1;
+            const latch = d.hingeSide === 'start' ? p1 : p0;
+            const rad = d.width * scale;
+            const openX = hinge.x + p0.nx * d.width;
+            const openY = hinge.y + p0.ny * d.width;
+
+            // Compute SVG arc sweep flag using cross product
+            const v1x = latch.x - hinge.x, v1y = latch.y - hinge.y;
+            const v2x = openX - hinge.x, v2y = openY - hinge.y;
+            const cross = v1x * v2y - v1y * v2x;
+            const sweep = cross > 0 ? 1 : 0;
+
+            out.push(`
+              <line x1="${sx(hinge.x)}" y1="${sy(hinge.y)}" x2="${sx(openX)}" y2="${sy(openY)}" stroke="var(--muted-foreground)" stroke-width="1.6" />
+              <path d="M ${sx(latch.x)} ${sy(latch.y)} A ${rad.toFixed(1)} ${rad.toFixed(1)} 0 0 ${sweep} ${sx(openX)} ${sy(openY)}"
+                fill="none" stroke="var(--muted-foreground)" stroke-width="1" stroke-dasharray="3 2.5" opacity="0.8" />
+            `);
+          }
+        });
+      });
+
+      // 7. Placed Electrical Devices (Interactive DIN-inspired markers)
+      const catColors = {
+        socket: 'var(--chart-1)',
+        switch: 'var(--chart-2)',
+        light: 'var(--chart-3)',
+        data: 'var(--chart-4)',
+        special: 'var(--chart-5)'
+      };
+
+      p.devices.forEach(d => {
+        // Offset wall-mounted devices slightly inward so symbols sit cleanly inside the room
+        const offsetPx = d.wallType === 'decke' ? 0 : 12;
+        const cx = +(sx(d.x) + d.nx * offsetPx).toFixed(1);
+        const cy = +(sy(d.y) + d.ny * offsetPx).toFixed(1);
+        const wx = sx(d.x), wy = sy(d.y);
+        const col = catColors[d.category] || 'var(--primary)';
+        const isSel = d.id === state.selectedDeviceId;
+
+        let shape = '';
+        if (d.category === 'socket') {
+          shape = `<circle cx="${cx}" cy="${cy}" r="7.5" fill="${col}" stroke="var(--background)" stroke-width="1.5" />`;
+        } else if (d.category === 'switch') {
+          shape = `<rect x="${cx - 6.5}" y="${cy - 6.5}" width="13" height="13" rx="2.5" fill="${col}" stroke="var(--background)" stroke-width="1.5" />`;
+        } else if (d.category === 'light') {
+          shape = `
+            <circle cx="${cx}" cy="${cy}" r="8" fill="var(--card)" stroke="${col}" stroke-width="2" />
+            <line x1="${cx - 5.5}" y1="${cy - 5.5}" x2="${cx + 5.5}" y2="${cy + 5.5}" stroke="${col}" stroke-width="1.8" />
+            <line x1="${cx + 5.5}" y1="${cy - 5.5}" x2="${cx - 5.5}" y2="${cy + 5.5}" stroke="${col}" stroke-width="1.8" />
+          `;
+        } else if (d.category === 'data') {
+          shape = `<polygon points="${cx},${cy - 8} ${cx + 8},${cy + 6} ${cx - 8},${cy + 6}" fill="${col}" stroke="var(--background)" stroke-width="1.4" />`;
+        } else {
+          shape = `<polygon points="${cx},${cy - 8} ${cx + 8},${cy} ${cx},${cy + 8} ${cx - 8},${cy}" fill="${col}" stroke="var(--background)" stroke-width="1.4" />`;
+        }
+
+        // Small warning indicator dot if device has acoustic/norm note
+        const warnDot = d.warning ? `<circle cx="${cx + 7}" cy="${cy - 7}" r="3.2" fill="var(--warning)" stroke="var(--background)" stroke-width="1" />` : '';
+
+        // Wall anchor tick
+        const anchorLine = d.wallType !== 'decke'
+          ? `<line x1="${wx}" y1="${wy}" x2="${cx}" y2="${cy}" stroke="${col}" stroke-width="1.5" opacity="0.85" />`
+          : '';
+
+        // Label offset further inward
+        const lx = +(cx + (d.nx !== 0 ? d.nx * 14 : 0)).toFixed(1);
+        const ly = +(cy + (d.ny !== 0 ? d.ny * 15 : 18)).toFixed(1);
+
+        out.push(`
+          <g class="device-node ${isSel ? 'selected' : ''}" data-device-id="${d.id}">
+            <title>${d.code} – ${d.label} (${d.roomName}, OKFF ${d.z.toFixed(2)} m)</title>
+            ${anchorLine}
+            <circle class="device-halo" cx="${cx}" cy="${cy}" r="14" fill="${col}" stroke="${col}" stroke-width="1.5" opacity="${isSel ? '0.45' : '0'}" />
+            ${shape}
+            ${warnDot}
+            ${isSel ? `<text x="${lx}" y="${ly}" text-anchor="middle" fill="var(--foreground)" font-size="12" font-weight="700" class="mono">${d.code}</text>` : ''}
+          </g>
+        `);
+      });
+
+      svg.innerHTML = out.join('\n');
+
+      // Attach click handlers to devices
+      svg.querySelectorAll('.device-node').forEach(node => {
+        node.addEventListener('click', () => {
+          state.selectedDeviceId = node.getAttribute('data-device-id');
+          renderPlanTab();
+        });
+      });
+
+      renderDeviceInspector();
+      renderConflictLog();
+      renderRoomMapping();
+    }
+
+    function renderDeviceInspector() {
+      const box = document.getElementById('deviceInspector');
+      const d = state.placement.devices.find(x => x.id === state.selectedDeviceId);
+      if (!d) {
+        box.innerHTML = `<p class="text-[var(--muted-foreground)]">Kein Bauteil ausgewählt.</p>`;
+        return;
+      }
+      const wallLabel = { innen: 'Innenwand', aussen: 'Außenwand', trennwand: 'Wohnungstrennwand (F90/Schall)', decke: 'Decke' }[d.wallType] || d.wallType;
+      box.innerHTML = `
+        <div class="flex items-center justify-between gap-2">
+          <span class="font-semibold text-sm text-[var(--foreground)]">${d.label}</span>
+          <span class="pill-badge mono bg-[var(--content)] text-[var(--foreground)]">${d.id} · ${d.code}</span>
+        </div>
+        <div class="grid grid-cols-2 gap-2 pt-1">
+          <div class="bg-[var(--content)] border border-[var(--border)] rounded p-2">
+            <div class="text-[var(--muted-foreground)]">Raum (Architektur)</div>
+            <div class="font-medium text-[var(--foreground)] mt-0.5">${d.roomName}</div>
+          </div>
+          <div class="bg-[var(--content)] border border-[var(--border)] rounded p-2">
+            <div class="text-[var(--muted-foreground)]">Einbauhöhe (OKFF)</div>
+            <div class="font-semibold mono text-[var(--foreground)] mt-0.5">${d.z.toFixed(2)} m</div>
+          </div>
+          <div class="bg-[var(--content)] border border-[var(--border)] rounded p-2">
+            <div class="text-[var(--muted-foreground)]">Koordinate (X / Y)</div>
+            <div class="font-semibold mono text-[var(--foreground)] mt-0.5">${d.x.toFixed(2)} m / ${d.y.toFixed(2)} m</div>
+          </div>
+          <div class="bg-[var(--content)] border border-[var(--border)] rounded p-2">
+            <div class="text-[var(--muted-foreground)]">Stromkreis / Wand</div>
+            <div class="font-medium mono text-[var(--foreground)] mt-0.5">${d.circuit} · ${wallLabel}</div>
+          </div>
+        </div>
+        <div class="bg-[var(--content)] border border-[var(--border)] rounded p-2">
+          <div class="text-[var(--muted-foreground)]">Angewendete Norm / Platzierungsregel</div>
+          <div class="text-[var(--foreground)] mt-0.5">${d.rule}</div>
+        </div>
+        ${d.warning ? `
+          <div class="rounded p-2 border" style="border-color: var(--warning); background: color-mix(in srgb, var(--warning) 12%, transparent);">
+            <span class="font-semibold" style="color: var(--warning);">Hinweis: </span>
+            <span class="text-[var(--foreground)]">${d.warning}</span>
+          </div>
+        ` : ''}
+      `;
+    }
+
+    function renderConflictLog() {
+      const list = document.getElementById('conflictList');
+      const badge = document.getElementById('conflictCountBadge');
+      const items = state.placement.conflicts;
+      const errs = items.filter(i => i.severity === 'error').length;
+
+      badge.textContent = items.length === 0 ? '0 Konflikte' : `${errs} Fehler · ${items.length - errs} Hinweise`;
+      badge.style.color = errs > 0 ? 'var(--error)' : (items.length > 0 ? 'var(--warning)' : 'var(--success)');
+      badge.style.borderColor = badge.style.color;
+
+      if (items.length === 0) {
+        list.innerHTML = `<div class="text-xs text-[var(--muted-foreground)] py-1">Alle Elemente konnten normgerecht und konfliktfrei platziert werden.</div>`;
+        return;
+      }
+      list.innerHTML = items.map(c => {
+        const col = c.severity === 'error' ? 'var(--error)' : 'var(--warning)';
+        return `
+          <div class="text-xs rounded-md p-2 border" style="border-color: ${col}; background: color-mix(in srgb, ${col} 10%, transparent);">
+            <div class="flex items-center justify-between gap-2 font-semibold" style="color: ${col};">
+              <span>${c.room}</span>
+              <span class="mono">${c.norm}</span>
+            </div>
+            <p class="text-[var(--foreground)] mt-0.5">${c.message}</p>
+          </div>
+        `;
+      }).join('');
+    }
+
+    function renderRoomMapping() {
+      const box = document.getElementById('roomMappingList');
+      box.innerHTML = state.placement.floorplan.rooms.map(r => `
+        <div class="flex items-center justify-between gap-2 py-1 border-b border-[var(--border)] last:border-b-0">
+          <span class="mono text-[var(--muted-foreground)] truncate">${r.rawName}</span>
+          <span class="font-medium text-[var(--foreground)] shrink-0">→ ${ROOM_TYPE_LABELS[r.type]}</span>
+        </div>
+      `).join('');
+    }
+
+    // ---- RENDER TAB 3: BATCH & EXPORT ----
+    function renderBatchTab() {
+      const batch = state.batch;
+      const t = batch.totals;
+
+      // Estimated manual effort vs automated
+      const manualHours = Math.round(t.unitCount * 0.75); // ~45 min/WE manual modeling
+      const reviewHours = Math.max(1, Math.round((t.totalErrors * 0.15 + t.totalWarnings * 0.05) * 10) / 10);
+
+      document.getElementById('batchKpiGrid').innerHTML = [
+        { label: 'Wohneinheiten berechnet', value: `${t.unitCount} WE`, sub: '3 Gebäude (A, B, C)' },
+        { label: 'Bauteile gesamt platziert', value: t.totalDevices.toLocaleString('de-DE'), sub: `${t.totalSockets} Steckdosen-Einsätze` },
+        { label: 'Prüffälle (Human-in-the-Loop)', value: `${t.totalErrors} Fehler / ${t.totalWarnings} Hinw.`, sub: `${t.totalAcoustic} Schallschutz-UP-Dosen` },
+        { label: 'Geschätzte Zeitersparnis', value: `~${Math.max(1, Math.round(manualHours - reviewHours))} Std.`, sub: `statt ~${manualHours} Std. manuell (≈45 min/WE)` }
+      ].map(k => `
+        <div class="bg-[var(--card)] border border-[var(--border)] rounded-lg p-3.5">
+          <div class="text-xs text-[var(--muted-foreground)]">${k.label}</div>
+          <div class="text-lg font-semibold mono text-[var(--foreground)] mt-1">${k.value}</div>
+          <div class="text-xs text-[var(--muted-foreground)] mt-0.5">${k.sub}</div>
+        </div>
+      `).join('');
+
+      // Filtered table
+      const filtered = state.buildingFilter === 'all'
+        ? batch.units
+        : batch.units.filter(u => u.building === state.buildingFilter);
+
+      document.getElementById('batchTableBody').innerHTML = filtered.map(u => {
+        const s = u.summary;
+        const statusCol = s.errors > 0 ? 'var(--error)' : (s.warnings > 0 ? 'var(--warning)' : 'var(--success)');
+        const statusTxt = s.errors > 0 ? `${s.errors} Konflikt(e)` : (s.warnings > 0 ? `${s.warnings} Hinweis(e)` : 'OK');
+        return `
+          <tr class="hover:bg-[var(--content)]">
+            <td class="py-1.5 px-2.5 mono font-medium text-[var(--foreground)]">${u.unitId}</td>
+            <td class="py-1.5 px-2 text-[var(--muted-foreground)]">${u.building} · ${u.floor}</td>
+            <td class="py-1.5 px-2">${u.type.toUpperCase()}${u.mirrored ? ' (gesp.)' : ''}</td>
+            <td class="py-1.5 px-2 text-right mono">${s.socketsCount}</td>
+            <td class="py-1.5 px-2 text-right mono">${s.switchesCount}</td>
+            <td class="py-1.5 px-2 text-right mono">${s.lightsCount}</td>
+            <td class="py-1.5 px-2 text-right mono">${s.dataCount}</td>
+            <td class="py-1.5 px-2 text-right mono">${s.specialsCount}</td>
+            <td class="py-1.5 px-2 font-medium" style="color: ${statusCol};">${statusTxt}</td>
+            <td class="py-1.5 px-2 text-right">
+              <button type="button" data-open-unit="${u.type}" data-open-mirror="${u.mirrored ? '1' : '0'}" class="open-unit-btn text-xs text-[var(--link)] hover:underline cursor-pointer">Öffnen</button>
+            </td>
+          </tr>
+        `;
+      }).join('');
+
+      document.querySelectorAll('.open-unit-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+          state.unitType = btn.getAttribute('data-open-unit');
+          state.mirrored = btn.getAttribute('data-open-mirror') === '1';
+          document.getElementById('unitTypeSelect').value = state.unitType;
+          document.getElementById('chkMirror').checked = state.mirrored;
+          recomputeAll();
+          switchTab('plan');
+        });
+      });
+
+      // Aggregated BOM
+      const bomRows = [
+        ['Steckdosen-Einsätze (UP / Kombi / IP44)', t.totalSockets],
+        ['Lichtschalter & Jalousietaster', t.totalSwitches],
+        ['Brennstellen (Decke & Wand)', t.totalLights],
+        ['Multimediadosen (RJ45 / Koax)', t.totalData],
+        ['Sonderanschlüsse (Herd, GSP, KS, WaMa, RWM, TSA)', t.totalSpecials],
+        ['davon Schallschutz-UP-Dosen (Wohnungstrennwand)', t.totalAcoustic]
+      ];
+      document.getElementById('batchBomList').innerHTML = bomRows.map(([k, v]) => `
+        <div class="flex items-center justify-between gap-2 py-1 border-b border-[var(--border)] last:border-b-0">
+          <span class="text-[var(--muted-foreground)]">${k}</span>
+          <span class="mono font-semibold text-[var(--foreground)]">${v.toLocaleString('de-DE')} Stk.</span>
+        </div>
+      `).join('');
+
+      // IFC4 Preview (first 28 lines)
+      const fullIfc = generateIfc4Step(batch, state.bausoll);
+      const previewLines = fullIfc.split('\n').slice(0, 32).join('\n') + `\n/* ... insgesamt ${fullIfc.split('\n').length} IFC4-Zeilen für 36 WE ... */`;
+      document.getElementById('ifcPreviewPre').textContent = previewLines;
+    }
+
+    // =========================================================================
+    // 7. EVENTS & INITIALIZATION
+    // =========================================================================
+    function switchTab(tabName) {
+      state.activeTab = tabName;
+      ['bausoll', 'plan', 'batch'].forEach(t => {
+        document.getElementById(`panel-${t}`).classList.toggle('hidden', t !== tabName);
+        document.getElementById(`tab-${t}`).setAttribute('aria-selected', t === tabName ? 'true' : 'false');
+      });
+    }
+
+    function switchBausollSubTab(sub) {
+      state.bausollSubTab = sub;
+      ['structured', 'json', 'prompt'].forEach(s => {
+        document.getElementById(`view-${s}`).classList.toggle('hidden', s !== sub);
+        const btn = document.getElementById(`subtab-${s}`);
+        if (s === sub) {
+          btn.className = 'text-xs px-2.5 py-1 rounded border border-[var(--border)] bg-[var(--primary)] text-[var(--primary-foreground)] cursor-pointer';
+        } else {
+          btn.className = 'text-xs px-2.5 py-1 rounded border border-[var(--border)] bg-[var(--content)] text-[var(--foreground)] cursor-pointer';
+        }
+      });
+    }
+
+    function loadScenario(key) {
+      state.scenario = key;
+      const sc = SCENARIOS[key];
+      document.getElementById('specTextInput').value = sc.text;
+      document.getElementById('specCsvInput').value = sc.csv;
+      if (key === 'barrierefrei') {
+        state.unitType = 'we_1zi';
+        document.getElementById('unitTypeSelect').value = 'we_1zi';
+      }
+      recomputeAll();
+    }
+
+    // Wire up UI events
+    document.querySelectorAll('[data-tab]').forEach(btn => {
+      btn.addEventListener('click', () => switchTab(btn.getAttribute('data-tab')));
+    });
+    document.getElementById('subtab-structured').addEventListener('click', () => switchBausollSubTab('structured'));
+    document.getElementById('subtab-json').addEventListener('click', () => switchBausollSubTab('json'));
+    document.getElementById('subtab-prompt').addEventListener('click', () => switchBausollSubTab('prompt'));
+    document.getElementById('btnGoToPlan').addEventListener('click', () => switchTab('plan'));
+
+    document.getElementById('scenarioSelect').addEventListener('change', (e) => {
+      loadScenario(e.target.value);
+      showToast('Projekt-Vorlage geladen und neu berechnet.');
+    });
+
+    document.getElementById('btnRunAll').addEventListener('click', () => {
+      recomputeAll();
+      showToast('Bausoll & alle 36 Wohneinheiten neu berechnet.');
+    });
+
+    let inputTimer;
+    ['specTextInput', 'specCsvInput'].forEach(id => {
+      document.getElementById(id).addEventListener('input', () => {
+        clearTimeout(inputTimer);
+        inputTimer = setTimeout(recomputeAll, 220);
+      });
+    });
+
+    document.getElementById('fileTextInput').addEventListener('change', (e) => {
+      const f = e.target.files[0];
+      if (!f) return;
+      const reader = new FileReader();
+      reader.onload = () => {
+        document.getElementById('specTextInput').value = reader.result;
+        recomputeAll();
+        showToast(`Baubeschreibung „${f.name}“ importiert.`);
+      };
+      reader.readAsText(f, 'UTF-8');
+    });
+
+    document.getElementById('fileCsvInput').addEventListener('change', (e) => {
+      const f = e.target.files[0];
+      if (!f) return;
+      const reader = new FileReader();
+      reader.onload = () => {
+        document.getElementById('specCsvInput').value = reader.result;
+        recomputeAll();
+        showToast(`Raumbuch „${f.name}“ importiert.`);
+      };
+      reader.readAsText(f, 'UTF-8');
+    });
+
+    document.getElementById('chkEnforceDin').addEventListener('change', (e) => {
+      state.enforceDin = e.target.checked;
+      recomputeAll();
+    });
+    document.getElementById('unitTypeSelect').addEventListener('change', (e) => {
+      state.unitType = e.target.value;
+      state.selectedDeviceId = null;
+      recomputeAll();
+    });
+    document.getElementById('chkMirror').addEventListener('change', (e) => {
+      state.mirrored = e.target.checked;
+      recomputeAll();
+    });
+    document.getElementById('chkShowWetZones').addEventListener('change', (e) => {
+      state.showWetZones = e.target.checked;
+      renderPlanTab();
+    });
+    document.getElementById('chkShowUsableWalls').addEventListener('change', (e) => {
+      state.showUsableWalls = e.target.checked;
+      renderPlanTab();
+    });
+    document.getElementById('chkBlockUnderWindow').addEventListener('change', (e) => {
+      state.blockUnderWindow = e.target.checked;
+      recomputeAll();
+    });
+    document.getElementById('chkForbidPartyWall').addEventListener('change', (e) => {
+      state.forbidPartyWall = e.target.checked;
+      recomputeAll();
+    });
+    document.getElementById('buildingFilter').addEventListener('change', (e) => {
+      state.buildingFilter = e.target.value;
+      renderBatchTab();
+    });
+
+    document.getElementById('btnCopyJson').addEventListener('click', () => {
+      navigator.clipboard?.writeText(JSON.stringify(state.bausoll, null, 2));
+      showToast('Bausoll-JSON in die Zwischenablage kopiert.');
+    });
+    document.getElementById('btnCopyPrompt').addEventListener('click', () => {
+      navigator.clipboard?.writeText(PRODUCTION_LLM_PROMPT);
+      showToast('LLM-Extraktions-Prompt kopiert.');
+    });
+
+    document.getElementById('btnExportIfc').addEventListener('click', () => {
+      const ifc = generateIfc4Step(state.batch, state.bausoll);
+      downloadFile('Quartier_Am_Stadtpark_TGA_Elektro.ifc', ifc, 'application/octet-stream');
+      showToast('IFC4-Teilmodell (36 WE) heruntergeladen.');
+    });
+    document.getElementById('btnExportJson').addEventListener('click', () => {
+      const payload = {
+        generatedAt: new Date().toISOString(),
+        bausoll: state.bausoll,
+        projectTotals: state.batch.totals,
+        units: state.batch.units
+      };
+      downloadFile('Quartier_Am_Stadtpark_BIM_Platzierung.json', JSON.stringify(payload, null, 2), 'application/json');
+      showToast('BIM-JSON (Revit / Dynamo) heruntergeladen.');
+    });
+    document.getElementById('btnExportCsv').addEventListener('click', () => {
+      const csv = generateCsvBom(state.batch);
+      downloadFile('Quartier_Am_Stadtpark_Mengenliste_36WE.csv', csv, 'text/csv;charset=utf-8');
+      showToast('Mengenliste (.csv) heruntergeladen.');
+    });
+
+    window.addEventListener('themechange', () => {
+      renderPlanTab();
+    });
+
+    // Boot
+    loadScenario('standard');
+  </script>
+</body>
+</html>
