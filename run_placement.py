@@ -49,6 +49,8 @@ class WallSeg:
     p2: Tuple[float, float]
     length: float
     thickness: float
+    z_base: float = 0.0
+    z_top: float = 2.60
 
 
 @dataclass
@@ -59,6 +61,7 @@ class Opening:
     y: float
     width: float
     sill_height: float = 0.0
+    z_base: float = 0.0
     operation_type: str = ""
     host_wall_guid: Optional[str] = None
 
@@ -83,6 +86,8 @@ class RoomZone:
     building_name: str
     elevation_m: float
     polygon: Polygon
+    clear_height: float = 2.60
+    storey_elevation_m: float = 0.0
 
 
 @dataclass
@@ -109,6 +114,7 @@ class PlacedDevice:
     warning: Optional[str] = None
     revit_family: Optional[str] = None
     revit_type: Optional[str] = None
+    storey_elev: float = 0.0
 
 
 # ---------------------------------------------------------------------------
@@ -231,11 +237,14 @@ def extract_wall_2d_segment(wall: Any, unit_scale: float) -> Optional[WallSeg]:
     mat = ifc_place.get_local_placement(wall.ObjectPlacement)
     ox = float(mat[0][3]) * unit_scale
     oy = float(mat[1][3]) * unit_scale
+    oz = float(mat[2][3]) * unit_scale
     ux, uy = float(mat[0][0]), float(mat[1][0])  # local X axis in world XY
     vx, vy = float(mat[0][1]), float(mat[1][1])  # local Y axis in world XY
 
     length = 0.0
     thickness = 0.15
+    wall_height = 0.0
+    z_offset_local = 0.0
     axis_pts: Optional[Tuple[Tuple[float, float], Tuple[float, float]]] = None
 
     rep = getattr(wall, "Representation", None)
@@ -258,6 +267,12 @@ def extract_wall_2d_segment(wall: Any, unit_scale: float) -> Optional[WallSeg]:
                 for item in r.Items or []:
                     solid = _unwrap_solid(item)
                     if solid and solid.SweptArea:
+                        if getattr(solid, "Depth", None):
+                            wall_height = max(wall_height, float(solid.Depth) * unit_scale)
+                        if getattr(solid, "Position", None) and getattr(solid.Position, "Location", None):
+                            coords = solid.Position.Location.Coordinates
+                            if len(coords) >= 3:
+                                z_offset_local = float(coords[2]) * unit_scale
                         prof = solid.SweptArea
                         if prof.is_a("IfcRectangleProfileDef"):
                             length = max(length, float(prof.XDim) * unit_scale)
@@ -285,16 +300,21 @@ def extract_wall_2d_segment(wall: Any, unit_scale: float) -> Optional[WallSeg]:
                                             (ox + p2_l[0] * ux + p2_l[1] * vx, oy + p2_l[0] * uy + p2_l[1] * vy),
                                         )
 
-    if length < 0.15:
+    if length < 0.15 or wall_height < 0.5:
         qtos = ifc_elem.get_psets(wall, qtos_only=True) or {}
         for q in qtos.values():
-            if "Length" in q and q["Length"]:
+            if length < 0.15 and "Length" in q and q["Length"]:
                 length = float(q["Length"]) * unit_scale
             if "Width" in q and q["Width"]:
                 thickness = float(q["Width"]) * unit_scale
+            if wall_height < 0.5 and "Height" in q and q["Height"]:
+                wall_height = float(q["Height"]) * unit_scale
 
     if length < 0.15:
         return None
+
+    z_base = round(oz + z_offset_local, 3)
+    z_top = round(z_base + (wall_height if wall_height >= 1.5 else 2.60), 3)
 
     psets = ifc_elem.get_psets(wall, psets_only=True) or {}
     p1_w, p2_w = axis_pts if axis_pts else ((ox, oy), (ox + ux * length, oy + uy * length))
@@ -306,6 +326,8 @@ def extract_wall_2d_segment(wall: Any, unit_scale: float) -> Optional[WallSeg]:
         p2=p2_w,
         length=math.hypot(p2_w[0] - p1_w[0], p2_w[1] - p1_w[1]),
         thickness=thickness,
+        z_base=z_base,
+        z_top=z_top,
     )
 
 
@@ -543,36 +565,6 @@ def place_devices_for_room(
     devices: List[PlacedDevice] = []
     conflicts: List[Dict[str, Any]] = []
 
-    def add_dev(type_code: str, label: str, category: str, host_wall_guid: Optional[str], wall_type: str,
-                x: float, y: float, z_okff: float, nx: float, ny: float, gangs: int, circuit: str,
-                norm_rule: str, warning: Optional[str] = None) -> None:
-        seq_counter[0] += 1
-        rmap = revit_map.get(type_code, {})
-        devices.append(PlacedDevice(
-            device_id=f"EL-{seq_counter[0]:04d}",
-            type_code=type_code,
-            label=label,
-            category=category,
-            building=room.building_name,
-            storey=room.storey_name,
-            room_name=room.raw_name,
-            room_type=room.room_type,
-            host_wall_guid=host_wall_guid,
-            wall_type=wall_type,
-            x=round(x, 3),
-            y=round(y, 3),
-            z_okff=round(z_okff, 3),
-            z_world=round(room.elevation_m + z_okff, 3),
-            nx=round(nx, 3),
-            ny=round(ny, 3),
-            gangs=gangs,
-            circuit=circuit,
-            norm_rule=norm_rule,
-            warning=warning,
-            revit_family=rmap.get("revit_family"),
-            revit_type=rmap.get("revit_type"),
-        ))
-
     poly = room.polygon
     centroid = poly.centroid
 
@@ -602,6 +594,59 @@ def place_devices_for_room(
                 nx, ny = -nx, -ny
             room_walls.append((w, clipped, nx, ny))
 
+    room_doors = [o for o in openings if o.kind == "door" and poly.buffer(0.45).contains(Point(o.x, o.y))]
+    room_windows = [o for o in openings if o.kind == "window" and poly.buffer(0.45).contains(Point(o.x, o.y))]
+
+    # Determine exact local OKFF and ceiling height for THIS room (handles multi-building ensembles on shared UG!)
+    def _median(vals: List[float]) -> float:
+        s = sorted(vals)
+        mid_i = len(s) // 2
+        return s[mid_i] if len(s) % 2 == 1 else 0.5 * (s[mid_i - 1] + s[mid_i])
+
+    if room_doors:
+        room_okff_z = round(_median([d.z_base for d in room_doors]), 3)
+    elif room_walls:
+        room_okff_z = round(_median([rw[0].z_base for rw in room_walls]), 3)
+    else:
+        room_okff_z = room.elevation_m
+
+    if room_walls:
+        top_candidates = [rw[0].z_top - room_okff_z for rw in room_walls if 2.05 <= (rw[0].z_top - room_okff_z) <= 5.80]
+        room_clear_h = round(_median(top_candidates), 3) if top_candidates else room.clear_height
+    else:
+        room_clear_h = room.clear_height
+
+    def add_dev(type_code: str, label: str, category: str, host_wall_guid: Optional[str], wall_type: str,
+                x: float, y: float, z_okff: float, nx: float, ny: float, gangs: int, circuit: str,
+                norm_rule: str, warning: Optional[str] = None) -> None:
+        seq_counter[0] += 1
+        rmap = revit_map.get(type_code, {})
+        devices.append(PlacedDevice(
+            device_id=f"EL-{seq_counter[0]:04d}",
+            type_code=type_code,
+            label=label,
+            category=category,
+            building=room.building_name,
+            storey=room.storey_name,
+            room_name=room.raw_name,
+            room_type=room.room_type,
+            host_wall_guid=host_wall_guid,
+            wall_type=wall_type,
+            x=round(x, 3),
+            y=round(y, 3),
+            z_okff=round(z_okff, 3),
+            z_world=round(room_okff_z + z_okff, 3),
+            nx=round(nx, 3),
+            ny=round(ny, 3),
+            gangs=gangs,
+            circuit=circuit,
+            norm_rule=norm_rule,
+            warning=warning,
+            revit_family=rmap.get("revit_family"),
+            revit_type=rmap.get("revit_type"),
+            storey_elev=room.storey_elevation_m,
+        ))
+
     # Filter fixtures belonging to this room
     room_fixtures = [f for f in fixtures if poly.buffer(0.25).contains(Point(f.x, f.y))]
     wet_fixtures = [f for f in room_fixtures if f.kind in ("bathtub", "shower")]
@@ -623,23 +668,21 @@ def place_devices_for_room(
     for i in range(ceiling_lights):
         if i == 0 and dining and room.room_type == "wohnen":
             lx, ly = dining.x, dining.y
-            rule = "DWG-Moeblierung Esstisch · Deckenbrennstelle ueber Esstisch zentriert"
+            rule = f"DWG-Moeblierung Esstisch · Deckenbrennstelle ueber Esstisch (Decke OKFF +{room_clear_h:.2f} m)"
         else:
             lx, ly = centroid.x + (i * 0.8 if ceiling_lights > 1 else 0.0), centroid.y
-            rule = f"DIN 18015-2 · Deckenbrennstelle ({n_lights} Stk. lt. Bausoll)"
-        add_dev("DL", "Deckenbrennstelle", "light", None, "decke", lx, ly, 2.60, 0.0, 0.0, 1, "SK-LICHT-WE", rule)
+            rule = f"DIN 18015-2 · Deckenbrennstelle ({n_lights} Stk., Decke OKFF +{room_clear_h:.2f} m)"
+        add_dev("DL", "Deckenbrennstelle", "light", None, "decke", lx, ly, room_clear_h, 0.0, 0.0, 1, "SK-LICHT-WE", rule)
 
     specials = spec.get("specials", [])
     if any("rwm" in s.lower() for s in specials) or room.room_type in ("schlafen", "kind", "flur"):
         add_dev("RWM", "Rauchwarnmelder (DIN 14676)", "special", None, "decke",
-                centroid.x + 0.45, centroid.y, 2.60, 0.0, 0.0, 1, "AUTARK-10J",
-                "DIN 14676 / LBO · Deckenmontage mit >= 0,50 m Abstand zu Waenden")
+                centroid.x + 0.45, centroid.y, room_clear_h, 0.0, 0.0, 1, "AUTARK-10J",
+                f"DIN 14676 / LBO · Deckenmontage (Decke OKFF +{room_clear_h:.2f} m)")
 
     # --- 2. Compute usable wall segments per wall ---
     wall_candidates = []
     wall_prio = {"innen": 0, "aussen": 1, "trennwand": 2}
-    room_doors = [o for o in openings if o.kind == "door" and poly.buffer(0.45).contains(Point(o.x, o.y))]
-    room_windows = [o for o in openings if o.kind == "window" and poly.buffer(0.45).contains(Point(o.x, o.y))]
 
     for w, seg_line, nx, ny in room_walls:
         if party_policy == "forbid" and w.wall_type == "trennwand":
@@ -964,7 +1007,7 @@ def write_ifc4_submodel(out_path: Path, devices: List[PlacedDevice], project_nam
 
         storey_entities = []
         for sname, sdevs in storeys.items():
-            elev = round(sdevs[0].z_world - sdevs[0].z_okff, 3) if sdevs else 0.0
+            elev = round(sdevs[0].storey_elev, 3) if sdevs else 0.0
             s_axis = f.create_entity("IfcAxis2Placement3D", f.create_entity("IfcCartesianPoint", (0.0, 0.0, elev)), z_dir, x_dir)
             s_place = f.create_entity("IfcLocalPlacement", b_place, s_axis)
             storey = f.create_entity("IfcBuildingStorey", ifcopenshell.guid.new(), owner, sname, None, None, s_place, None, None, "ELEMENT", elev)
@@ -982,7 +1025,8 @@ def write_ifc4_submodel(out_path: Path, devices: List[PlacedDevice], project_nam
                 off = wall_face_offset.get(d.wall_type, 0.08) if has_n else 0.0
                 px = round(d.x + d.nx * off, 3)
                 py = round(d.y + d.ny * off, 3)
-                pt = f.create_entity("IfcCartesianPoint", (px, py, d.z_okff))
+                pz_rel = round(d.z_world - elev, 3)
+                pt = f.create_entity("IfcCartesianPoint", (px, py, pz_rel))
                 d_axis = f.create_entity("IfcAxis2Placement3D", pt, z_dir, ref_dir)
                 d_place = f.create_entity("IfcLocalPlacement", s_place, d_axis)
 
@@ -1194,7 +1238,7 @@ def main() -> None:
                                     break
                     openings.append(Opening(
                         guid=el.GlobalId, kind="door" if el.is_a("IfcDoor") else "window",
-                        x=ox, y=oy, width=width, sill_height=sill_h, operation_type=op_type
+                        x=ox, y=oy, width=width, sill_height=sill_h, z_base=round(oz, 3), operation_type=op_type
                     ))
             elif el.is_a("IfcSanitaryTerminal") or el.is_a("IfcFurniture") or el.is_a("IfcFurnishingElement") or el.is_a("IfcFlowTerminal"):
                 et = ifc_elem.get_type(el)
@@ -1217,7 +1261,8 @@ def main() -> None:
                         rname = safe_str(getattr(obj, "LongName", "")) or safe_str(obj.Name) or obj.GlobalId
                         rooms.append(RoomZone(
                             room_id=obj.GlobalId, raw_name=rname, room_type=normalize_room_type(rname),
-                            storey_name=sname, building_name=bname, elevation_m=elev_m, polygon=poly
+                            storey_name=sname, building_name=bname, elevation_m=elev_m, polygon=poly,
+                            storey_elevation_m=elev_m
                         ))
 
         if not rooms and walls:
@@ -1241,7 +1286,8 @@ def main() -> None:
                         rname, rtype = f"Raum_{idx + 1}", "wohnen"
                 rooms.append(RoomZone(
                     room_id=f"POLY-{idx + 1}", raw_name=rname, room_type=rtype,
-                    storey_name=sname, building_name=bname, elevation_m=elev_m, polygon=poly
+                    storey_name=sname, building_name=bname, elevation_m=elev_m, polygon=poly,
+                    storey_elevation_m=elev_m
                 ))
             print(f"      -> {bname} / {sname}: {len(walls)} Waende -> {len(rooms)} Raeume rekonstruiert ({matched_stamps_count} mit DXF-Raumstempel), {len(openings)} Oeffnungen, {len(ifc_fixtures)} IFC-Ausstattungen")
         else:
