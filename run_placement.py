@@ -207,6 +207,23 @@ def classify_wall_type(wall: Any, psets: Dict[str, Dict[str, Any]], thickness: f
     return "innen"
 
 
+def _unwrap_solid(item: Any, depth: int = 0) -> Any:
+    if depth > 8 or item is None:
+        return None
+    if item.is_a("IfcExtrudedAreaSolid"):
+        return item
+    if item.is_a("IfcBooleanResult"):
+        return _unwrap_solid(getattr(item, "FirstOperand", None), depth + 1)
+    if item.is_a("IfcMappedItem"):
+        src = getattr(item, "MappingSource", None)
+        rep = getattr(src, "MappedRepresentation", None) if src else None
+        for sub in (getattr(rep, "Items", None) or []):
+            found = _unwrap_solid(sub, depth + 1)
+            if found is not None:
+                return found
+    return None
+
+
 def extract_wall_2d_segment(wall: Any, unit_scale: float) -> Optional[WallSeg]:
     """Extract 2D centerline (p1, p2) from wall ObjectPlacement + Axis/Body representation."""
     if not getattr(wall, "ObjectPlacement", None) or is_ignored_non_room_wall(wall):
@@ -215,40 +232,33 @@ def extract_wall_2d_segment(wall: Any, unit_scale: float) -> Optional[WallSeg]:
     ox = float(mat[0][3]) * unit_scale
     oy = float(mat[1][3]) * unit_scale
     ux, uy = float(mat[0][0]), float(mat[1][0])  # local X axis in world XY
+    vx, vy = float(mat[0][1]), float(mat[1][1])  # local Y axis in world XY
 
     length = 0.0
     thickness = 0.15
+    axis_pts: Optional[Tuple[Tuple[float, float], Tuple[float, float]]] = None
 
-    # Try Axis or ExtrudedAreaSolid footprint from Representation
     rep = getattr(wall, "Representation", None)
     if rep and getattr(rep, "Representations", None):
         for r in rep.Representations:
             if r.RepresentationIdentifier == "Axis":
                 for item in r.Items or []:
                     if item.is_a("IfcPolyline") and len(item.Points) >= 2:
-                        pts = item.Points
-                        p0 = pts[0].Coordinates
-                        p1 = pts[-1].Coordinates
-                        x1 = ox + (float(p0[0]) * ux - float(p0[1]) * uy) * unit_scale
-                        y1 = oy + (float(p0[0]) * uy + float(p0[1]) * ux) * unit_scale
-                        x2 = ox + (float(p1[0]) * ux - float(p1[1]) * uy) * unit_scale
-                        y2 = oy + (float(p1[0]) * uy + float(p1[1]) * ux) * unit_scale
+                        p0 = item.Points[0].Coordinates
+                        p1 = item.Points[-1].Coordinates
+                        x1 = ox + (float(p0[0]) * ux + float(p0[1]) * vx) * unit_scale
+                        y1 = oy + (float(p0[0]) * uy + float(p0[1]) * vy) * unit_scale
+                        x2 = ox + (float(p1[0]) * ux + float(p1[1]) * vx) * unit_scale
+                        y2 = oy + (float(p1[0]) * uy + float(p1[1]) * vy) * unit_scale
                         ln = math.hypot(x2 - x1, y2 - y1)
                         if ln > 0.1:
-                            psets = ifc_elem.get_psets(wall, psets_only=True) or {}
-                            return WallSeg(
-                                guid=wall.GlobalId,
-                                name=safe_str(wall.Name),
-                                wall_type=classify_wall_type(wall, psets, thickness),
-                                p1=(x1, y1),
-                                p2=(x2, y2),
-                                length=ln,
-                                thickness=thickness,
-                            )
+                            axis_pts = ((x1, y1), (x2, y2))
+                            length = ln
             elif r.RepresentationIdentifier == "Body":
                 for item in r.Items or []:
-                    if item.is_a("IfcExtrudedAreaSolid") and item.SweptArea:
-                        prof = item.SweptArea
+                    solid = _unwrap_solid(item)
+                    if solid and solid.SweptArea:
+                        prof = solid.SweptArea
                         if prof.is_a("IfcRectangleProfileDef"):
                             length = max(length, float(prof.XDim) * unit_scale)
                             thickness = float(prof.YDim) * unit_scale
@@ -259,11 +269,23 @@ def extract_wall_2d_segment(wall: Any, unit_scale: float) -> Optional[WallSeg]:
                                 ys = [float(p.Coordinates[1]) * unit_scale for p in curve.Points]
                                 if xs and ys:
                                     dx, dy = max(xs) - min(xs), max(ys) - min(ys)
-                                    length = max(length, max(dx, dy))
-                                    thickness = min(dx, dy) if min(dx, dy) > 0.02 else thickness
+                                    if max(dx, dy) > length:
+                                        length = max(dx, dy)
+                                    if min(dx, dy) > 0.02:
+                                        thickness = min(dx, dy)
+                                    if axis_pts is None and max(dx, dy) > 0.15:
+                                        if dx >= dy:
+                                            ym = 0.5 * (min(ys) + max(ys))
+                                            p1_l, p2_l = (min(xs), ym), (max(xs), ym)
+                                        else:
+                                            xm = 0.5 * (min(xs) + max(xs))
+                                            p1_l, p2_l = (xm, min(ys)), (xm, max(ys))
+                                        axis_pts = (
+                                            (ox + p1_l[0] * ux + p1_l[1] * vx, oy + p1_l[0] * uy + p1_l[1] * vy),
+                                            (ox + p2_l[0] * ux + p2_l[1] * vx, oy + p2_l[0] * uy + p2_l[1] * vy),
+                                        )
 
     if length < 0.15:
-        # Fallback: check Qto_WallBaseQuantities
         qtos = ifc_elem.get_psets(wall, qtos_only=True) or {}
         for q in qtos.values():
             if "Length" in q and q["Length"]:
@@ -275,13 +297,14 @@ def extract_wall_2d_segment(wall: Any, unit_scale: float) -> Optional[WallSeg]:
         return None
 
     psets = ifc_elem.get_psets(wall, psets_only=True) or {}
+    p1_w, p2_w = axis_pts if axis_pts else ((ox, oy), (ox + ux * length, oy + uy * length))
     return WallSeg(
         guid=wall.GlobalId,
         name=safe_str(wall.Name),
         wall_type=classify_wall_type(wall, psets, thickness),
-        p1=(ox, oy),
-        p2=(ox + ux * length, oy + uy * length),
-        length=length,
+        p1=p1_w,
+        p2=p2_w,
+        length=math.hypot(p2_w[0] - p1_w[0], p2_w[1] - p1_w[1]),
         thickness=thickness,
     )
 
@@ -941,6 +964,89 @@ def write_ifc4_submodel(out_path: Path, devices: List[PlacedDevice], project_nam
 
 
 # ---------------------------------------------------------------------------
+# Gap-Tolerant Room Reconstruction & Debug 2D SVG
+# ---------------------------------------------------------------------------
+def _reconstruct_rooms_from_walls(walls: List[WallSeg]) -> List[Polygon]:
+    """Reconstruct closed room polygons even when wall centerlines have 5-35 cm T-junction gaps."""
+    from shapely.ops import unary_union
+
+    if not walls:
+        return []
+
+    wall_solids = []
+    for w in walls:
+        buf = max(w.thickness * 0.5, 0.12) + 0.14
+        wall_solids.append(LineString([w.p1, w.p2]).buffer(buf, cap_style=3, join_style=2))
+
+    merged = unary_union(wall_solids)
+    outer_polys = list(merged.geoms) if merged.geom_type == "MultiPolygon" else ([merged] if merged.geom_type == "Polygon" else [])
+
+    rooms_out: List[Polygon] = []
+    for op in outer_polys:
+        for ring in op.interiors:
+            hole = Polygon(ring)
+            if not hole.is_valid:
+                hole = hole.buffer(0)
+            expanded = hole.buffer(0.16, join_style=2)
+            if expanded.geom_type == "Polygon" and 1.2 <= expanded.area <= 140.0:
+                rooms_out.append(expanded)
+
+    if not rooms_out:
+        wall_lines = [LineString([w.p1, w.p2]) for w in walls]
+        for poly in polygonize(wall_lines):
+            if 1.2 <= poly.area <= 140.0:
+                rooms_out.append(poly)
+
+    return rooms_out
+
+
+def _write_debug_svg(
+    out_path: Path,
+    walls: List[WallSeg],
+    rooms: List[RoomZone],
+    devices: List[PlacedDevice],
+) -> None:
+    """Write a lightweight 2D overview SVG of walls, reconstructed rooms, and placed devices."""
+    xs = [p[0] for w in walls for p in (w.p1, w.p2)] + [d.x for d in devices]
+    ys = [p[1] for w in walls for p in (w.p1, w.p2)] + [d.y for d in devices]
+    if not xs or not ys:
+        return
+    minx, maxx = min(xs) - 1.0, max(xs) + 1.0
+    miny, maxy = min(ys) - 1.0, max(ys) + 1.0
+    span_x = max(maxx - minx, 1.0)
+    span_y = max(maxy - miny, 1.0)
+    scale = min(1800.0 / span_x, 1800.0 / span_y)
+    svg_w = round(span_x * scale, 1)
+    svg_h = round(span_y * scale, 1)
+
+    def tx(x: float) -> float:
+        return round((x - minx) * scale, 1)
+
+    def ty(y: float) -> float:
+        return round((maxy - y) * scale, 1)
+
+    lines = [
+        f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {svg_w} {svg_h}" style="background:#f8fafc;font-family:sans-serif">',
+        f'<text x="16" y="24" font-size="14" font-weight="600" fill="#0f172a">Debug-Grundriss: {len(rooms)} Raeume · {len(walls)} Waende · {len(devices)} Bauteile</text>',
+    ]
+    for r in rooms:
+        pts = " ".join(f"{tx(x)},{ty(y)}" for x, y in r.polygon.exterior.coords)
+        c = r.polygon.centroid
+        lines.append(f'<polygon points="{pts}" fill="#dbeafe" fill-opacity="0.45" stroke="#3b82f6" stroke-width="0.8"/>')
+        lines.append(f'<text x="{tx(c.x)}" y="{ty(c.y)}" text-anchor="middle" font-size="8" fill="#1e3a8a">{r.raw_name[:22]}</text>')
+    for w in walls:
+        col = "#d97706" if w.wall_type == "trennwand" else ("#0f172a" if w.wall_type == "aussen" else "#64748b")
+        sw = 2.2 if w.wall_type in ("aussen", "trennwand") else 1.2
+        lines.append(f'<line x1="{tx(w.p1[0])}" y1="{ty(w.p1[1])}" x2="{tx(w.p2[0])}" y2="{ty(w.p2[1])}" stroke="{col}" stroke-width="{sw}"/>')
+    cat_col = {"socket": "#2563eb", "switch": "#0d9488", "light": "#d97706", "data": "#7c3aed", "special": "#e11d48"}
+    for d in devices:
+        col = cat_col.get(d.category, "#2563eb")
+        lines.append(f'<circle cx="{tx(d.x)}" cy="{ty(d.y)}" r="2.6" fill="{col}"><title>{d.device_id} {d.type_code} ({d.room_name}, OKFF {d.z_okff}m)</title></circle>')
+    lines.append("</svg>")
+    out_path.write_text("\n".join(lines), encoding="utf-8")
+
+
+# ---------------------------------------------------------------------------
 # Main Pipeline
 # ---------------------------------------------------------------------------
 def main() -> None:
@@ -1049,13 +1155,12 @@ def main() -> None:
                         ))
 
         if not rooms and walls:
-            # Reconstruct room polygons from wall centerlines + match DXF room stamps (or infer from IFC fixtures)
-            wall_lines = [LineString([w.p1, w.p2]) for w in walls]
-            for idx, poly in enumerate(polygonize(wall_lines)):
-                if poly.area < 1.2 or poly.area > 120.0:
-                    continue
+            reconstructed = _reconstruct_rooms_from_walls(walls)
+            matched_stamps_count = 0
+            for idx, poly in enumerate(reconstructed):
                 matched_stamp = next((txt for txt, sx, sy in dxf_stamps if poly.contains(Point(sx, sy))), None)
                 if matched_stamp:
+                    matched_stamps_count += 1
                     rname = matched_stamp
                     rtype = normalize_room_type(rname)
                 else:
@@ -1072,14 +1177,22 @@ def main() -> None:
                     room_id=f"POLY-{idx + 1}", raw_name=rname, room_type=rtype,
                     storey_name=sname, building_name=bname, elevation_m=elev_m, polygon=poly
                 ))
+            print(f"      -> {bname} / {sname}: {len(walls)} Waende -> {len(rooms)} Raeume rekonstruiert ({matched_stamps_count} mit DXF-Raumstempel), {len(openings)} Oeffnungen, {len(ifc_fixtures)} IFC-Ausstattungen")
+        else:
+            print(f"      -> {bname} / {sname}: {len(rooms)} IfcSpace-Raeume, {len(walls)} Waende, {len(openings)} Oeffnungen")
 
         combined_fixtures = ifc_fixtures + dxf_fixtures
-        print(f"      -> {bname} / {sname}: {len(rooms)} Raeume, {len(walls)} Waende, {len(openings)} Oeffnungen")
-
+        storey_devices: List[PlacedDevice] = []
         for r in rooms:
             r_devs, r_confs = place_devices_for_room(r, walls, openings, combined_fixtures, bausoll, revit_map, seq_counter)
+            storey_devices.extend(r_devs)
             all_devices.extend(r_devs)
             all_conflicts.extend(r_confs)
+
+        # Write 2D debug SVG per processed storey for instant browser inspection
+        args.out_dir.mkdir(parents=True, exist_ok=True)
+        safe_sname = re.sub(r"[^A-Za-z0-9_-]+", "_", sname)
+        _write_debug_svg(args.out_dir / f"debug_plan_{safe_sname}.svg", walls, rooms, storey_devices)
 
     # Export all 4 deliverables
     args.out_dir.mkdir(parents=True, exist_ok=True)
@@ -1104,7 +1217,9 @@ def main() -> None:
     print(f"  - Revit-JSON      : {json_out}")
     print(f"  - Mengenliste CSV : {csv_out}")
     print(f"  - Konfliktbericht : {conf_out}")
+    print(f"  - Debug-2D-Plan   : {args.out_dir / 'debug_plan_*.svg'} (einfach im Browser oeffnen)")
 
 
 if __name__ == "__main__":
     main()
+
