@@ -354,12 +354,21 @@ def inspect_dxf_dir(dxf_dir: Path, max_files: int = 12) -> Dict[str, Any]:
             depth=0, max_depth=6,
         )
 
+        xrefs = []
+        for blk in doc.blocks:
+            if getattr(blk, "is_xref", False) or getattr(blk.dxf, "xref_path", ""):
+                xrefs.append({
+                    "block_name": safe_str(blk.name),
+                    "xref_path": safe_str(getattr(blk.dxf, "xref_path", "")),
+                })
+
         clean_bbox_raw = None if math.isinf(bbox["min_x"]) else {k: round(v, 2) for k, v in bbox.items()}
         clean_bbox_m = None if clean_bbox_raw is None else {k: round(v * scale_m, 2) for k, v in clean_bbox_raw.items()}
         result["files"].append({
             "file_name": fpath.name,
             "insunits_code": insunits,
             "insunits_name": unit_map.get(insunits, str(insunits)),
+            "xrefs": xrefs,
             "top_layers": layer_counts.most_common(40),
             "top_blocks_furniture_symbols": block_counts.most_common(50),
             "sample_room_texts": room_text_samples,
