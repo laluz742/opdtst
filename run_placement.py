@@ -885,6 +885,7 @@ def write_ifc4_submodel(out_path: Path, devices: List[PlacedDevice], project_nam
     x_dir = f.create_entity("IfcDirection", (1.0, 0.0, 0.0))
     world_axis = f.create_entity("IfcAxis2Placement3D", origin, z_dir, x_dir)
     ctx = f.create_entity("IfcGeometricRepresentationContext", None, "Model", 3, 1e-5, world_axis, None)
+    body_ctx = f.create_entity("IfcGeometricRepresentationSubContext", "Body", "Model", None, None, None, None, ctx, None, "MODEL_VIEW", None)
     unit_m = f.create_entity("IfcSIUnit", None, "LENGTHUNIT", None, "METRE")
     units = f.create_entity("IfcUnitAssignment", [unit_m])
 
@@ -892,6 +893,63 @@ def write_ifc4_submodel(out_path: Path, devices: List[PlacedDevice], project_nam
     site_place = f.create_entity("IfcLocalPlacement", None, world_axis)
     site = f.create_entity("IfcSite", ifcopenshell.guid.new(), owner, "Projektgelaende", None, None, site_place, None, None, "ELEMENT", None, None, None, None, None)
     f.create_entity("IfcRelAggregates", ifcopenshell.guid.new(), owner, None, None, project, [site])
+
+    # Create reusable color-coded 3D geometry maps (IfcRepresentationMap) per (category, type_code)
+    cat_rgb = {
+        "socket":  (0.15, 0.39, 0.92),  # Blue
+        "switch":  (0.05, 0.58, 0.53),  # Teal
+        "light":   (0.90, 0.62, 0.05),  # Amber
+        "data":    (0.49, 0.23, 0.93),  # Purple
+        "special": (0.88, 0.11, 0.28),  # Red
+    }
+    style_cache: Dict[str, Any] = {}
+    rep_map_cache: Dict[str, Any] = {}
+    id_transform = f.create_entity("IfcCartesianTransformationOperator3D", None, None, origin, 1.0, None)
+
+    def get_surface_style(cat: str) -> Any:
+        if cat not in style_cache:
+            r, g, b = cat_rgb.get(cat, (0.2, 0.4, 0.9))
+            rgb = f.create_entity("IfcColourRgb", None, r, g, b)
+            rendering = f.create_entity("IfcSurfaceStyleRendering", rgb, 0.0, None, None, None, None, None, None, "NOTDEFINED")
+            style_cache[cat] = f.create_entity("IfcSurfaceStyle", f"Style_{cat}", "BOTH", [rendering])
+        return style_cache[cat]
+
+    def get_rep_map(d: PlacedDevice) -> Any:
+        key = f"{d.category}_{d.type_code}_{d.gangs}_{d.wall_type == 'decke'}"
+        if key in rep_map_cache:
+            return rep_map_cache[key]
+
+        if d.wall_type == "decke":
+            # Ceiling disk (Deckenleuchte / RWM)
+            rad = 0.16 if d.category == "light" else 0.08
+            h_ext = 0.06
+            prof = f.create_entity("IfcCircleProfileDef", "AREA", None, None, rad)
+            pos = f.create_entity("IfcAxis2Placement3D", f.create_entity("IfcCartesianPoint", (0.0, 0.0, -h_ext)), z_dir, x_dir)
+            solid = f.create_entity("IfcExtrudedAreaSolid", prof, pos, z_dir, h_ext)
+        else:
+            # Wall-mounted box protruding into the room along local +X (wall normal)
+            if d.type_code == "WL_BAD":
+                depth, width, height = 0.08, 0.45, 0.08
+            elif d.category == "socket":
+                depth, width, height = 0.07, 0.08 * max(1, min(d.gangs, 3)), 0.08
+            elif d.category == "switch":
+                depth, width, height = 0.06, 0.09, 0.09
+            elif d.category == "data":
+                depth, width, height = 0.07, 0.09, 0.09
+            else:
+                depth, width, height = 0.08, 0.11, 0.11
+            prof = f.create_entity("IfcRectangleProfileDef", "AREA", None, None, depth, width)
+            pos = f.create_entity("IfcAxis2Placement3D", f.create_entity("IfcCartesianPoint", (depth * 0.5, 0.0, -height * 0.5)), z_dir, x_dir)
+            solid = f.create_entity("IfcExtrudedAreaSolid", prof, pos, z_dir, height)
+
+        f.create_entity("IfcStyledItem", solid, [get_surface_style(d.category)], None)
+        shape_rep = f.create_entity("IfcShapeRepresentation", body_ctx, "Body", "SweptSolid", [solid])
+        rmap = f.create_entity("IfcRepresentationMap", world_axis, shape_rep)
+        rep_map_cache[key] = rmap
+        return rmap
+
+    # Wall half-thickness offset so 3D symbols sit on the visible room-side face of walls
+    wall_face_offset = {"aussen": 0.26, "trennwand": 0.15, "innen": 0.07, "decke": 0.0}
 
     # Group devices by building -> storey
     tree: Dict[str, Dict[str, List[PlacedDevice]]] = {}
@@ -919,10 +977,18 @@ def write_ifc4_submodel(out_path: Path, devices: List[PlacedDevice], project_nam
                     "IfcSwitchingDevice" if d.category == "switch" else
                     "IfcLightFixture" if d.category == "light" else "IfcOutlet"
                 )
-                ref_dir = f.create_entity("IfcDirection", (d.nx, d.ny, 0.0)) if (abs(d.nx) + abs(d.ny)) > 0.01 else x_dir
-                pt = f.create_entity("IfcCartesianPoint", (d.x, d.y, d.z_okff))
+                has_n = (abs(d.nx) + abs(d.ny)) > 0.01
+                ref_dir = f.create_entity("IfcDirection", (d.nx, d.ny, 0.0)) if has_n else x_dir
+                off = wall_face_offset.get(d.wall_type, 0.08) if has_n else 0.0
+                px = round(d.x + d.nx * off, 3)
+                py = round(d.y + d.ny * off, 3)
+                pt = f.create_entity("IfcCartesianPoint", (px, py, d.z_okff))
                 d_axis = f.create_entity("IfcAxis2Placement3D", pt, z_dir, ref_dir)
                 d_place = f.create_entity("IfcLocalPlacement", s_place, d_axis)
+
+                mapped = f.create_entity("IfcMappedItem", get_rep_map(d), id_transform)
+                rep = f.create_entity("IfcShapeRepresentation", body_ctx, "Body", "MappedRepresentation", [mapped])
+                prod_shape = f.create_entity("IfcProductDefinitionShape", None, None, [rep])
 
                 el = f.create_entity(
                     ifc_cls,
@@ -932,7 +998,7 @@ def write_ifc4_submodel(out_path: Path, devices: List[PlacedDevice], project_nam
                     d.norm_rule,
                     d.type_code,
                     d_place,
-                    None,
+                    prod_shape,
                     d.device_id,
                     "USERDEFINED",
                 )
